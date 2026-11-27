@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
+const QRCode = require("qrcode");
 const { spawn } = require("node:child_process");
 const { DemoTelemetry } = require("./demo");
 const { PacketCapture } = require("./capture");
@@ -62,6 +63,26 @@ function getLanEndpoints() {
 
 function getLanAddresses() {
   return getLanEndpoints().map((entry) => entry.address);
+}
+
+function buildConnectionInfo(port) {
+  const endpoints = getLanEndpoints();
+  const preferred = endpoints.find((entry) => entry.score < 200) || endpoints[0] || null;
+  const address = preferred?.address || "127.0.0.1";
+  return {
+    port,
+    address,
+    interfaceName: preferred?.name || "loopback",
+    phoneReachable: Boolean(preferred) && preferred.address !== "127.0.0.1",
+    httpUrl: `http://${address}:${port}`,
+    wsUrl: `ws://${address}:${port}/ws`,
+    alternatives: endpoints.map((entry) => ({
+      address: entry.address,
+      name: entry.name,
+      likelyVirtual: entry.score >= 200,
+      httpUrl: `http://${entry.address}:${port}`
+    }))
+  };
 }
 
 function sendJson(response, status, value) {
@@ -212,7 +233,7 @@ function createDashboardServer(options = parseArgs()) {
   function buildStatus() {
     return {
       server: "online",
-      version: "0.1.0",
+      version: "1.0.0-beta",
       mode: state.mode,
       source: state.source,
       uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
@@ -260,6 +281,15 @@ function createDashboardServer(options = parseArgs()) {
       rpm: frame.rpm,
       maxRpm: frame.maxRpm,
       gear: frame.gear,
+      throttle: frame.throttle,
+      brake: frame.brake,
+      clutch: frame.clutch,
+      steering: frame.steering,
+      wheelSpeedsKph: frame.wheelSpeedsKph,
+      stageTimeMs: frame.stageTimeMs,
+      stageProgress: frame.stageProgress,
+      stageDistanceKm: frame.stageDistanceKm,
+      stageLengthKm: frame.stageLengthKm,
       sentAt
     };
   }
@@ -318,6 +348,32 @@ function createDashboardServer(options = parseArgs()) {
         return;
       }
 
+      if (request.method === "GET" && url.pathname === "/api/connection-info") {
+        sendJson(response, 200, buildConnectionInfo(server.address().port));
+        return;
+      }
+
+      if (request.method === "GET" && url.pathname === "/api/connection-qr.svg") {
+        const connection = buildConnectionInfo(server.address().port);
+        const svg = await QRCode.toString(connection.wsUrl, {
+          type: "svg",
+          errorCorrectionLevel: "M",
+          margin: 2,
+          width: 420,
+          color: {
+            dark: "#071014",
+            light: "#ffffff"
+          }
+        });
+        response.writeHead(200, {
+          "Content-Type": "image/svg+xml; charset=utf-8",
+          "Content-Length": Buffer.byteLength(svg),
+          "Cache-Control": "no-store"
+        });
+        response.end(svg);
+        return;
+      }
+
       if (request.method === "POST" && url.pathname === "/api/demo") {
         setDemoMode();
         sendJson(response, 200, buildStatus());
@@ -340,7 +396,10 @@ function createDashboardServer(options = parseArgs()) {
       }
 
       if (request.method === "GET" || request.method === "HEAD") {
-        serveStatic(request, response, url.pathname, options);
+        const staticPath = url.pathname === "/connect" || url.pathname === "/connect/"
+          ? "/connect.html"
+          : url.pathname;
+        serveStatic(request, response, staticPath, options);
         return;
       }
 
@@ -457,6 +516,7 @@ function createDashboardServer(options = parseArgs()) {
     console.log("");
     console.log("WRCG 无线仪表盘原型已启动");
     console.log(`  本机仪表:  http://127.0.0.1:${httpPort}`);
+    console.log(`  扫码连接:  http://127.0.0.1:${httpPort}/connect`);
     for (const endpoint of getLanEndpoints()) {
       const label = endpoint.score >= 200 ? "虚拟网卡" : "手机仪表";
       console.log(`  ${label}:  http://${endpoint.address}:${httpPort}  (${endpoint.name})`);
@@ -465,7 +525,7 @@ function createDashboardServer(options = parseArgs()) {
     console.log("  按 Ctrl+C 停止");
     console.log("");
     if (options.open) {
-      const url = `http://127.0.0.1:${options.port}`;
+      const url = `http://127.0.0.1:${options.port}/connect`;
       const command = process.platform === "win32" ? "cmd" : process.platform === "darwin" ? "open" : "xdg-open";
       const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
       spawn(command, args, { detached: true, stdio: "ignore" }).unref();
@@ -504,4 +564,10 @@ if (require.main === module) {
   process.on("SIGTERM", shutdown);
 }
 
-module.exports = { createDashboardServer, getLanAddresses, getLanEndpoints, parseArgs };
+module.exports = {
+  buildConnectionInfo,
+  createDashboardServer,
+  getLanAddresses,
+  getLanEndpoints,
+  parseArgs
+};

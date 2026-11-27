@@ -59,7 +59,7 @@ function main() {
     }
 
     console.log("窗口不要关闭；关闭本窗口会停止电脑端服务。");
-    console.log("手机 App：设置 → 连接设置 → 输入上面标记为“手机仪表”的地址。");
+    console.log("电脑端已打开扫码连接页；手机 App 可在竖屏首页点击“扫码连接”。");
     console.log("首次连接如果弹出 Windows 防火墙提示，请勾选“专用网络”并允许访问。\n");
   });
 
@@ -82,7 +82,7 @@ function resolveCaptureDirectory() {
 }
 
 function launchDashboard(port) {
-  const url = `http://127.0.0.1:${port}`;
+  const url = `http://127.0.0.1:${port}/connect`;
   const browser = findBrowserExecutable();
   try {
     if (browser) {
@@ -133,7 +133,19 @@ async function runSmokeTest(app) {
     const health = await healthResponse.json();
     const pageResponse = await fetch(`http://127.0.0.1:${port}/`);
     const page = await pageResponse.text();
-    if (!health.ok || pageResponse.status !== 200 || !page.includes("WRCG")) {
+    const connectResponse = await fetch(`http://127.0.0.1:${port}/connect`);
+    const connectPage = await connectResponse.text();
+    const qrResponse = await fetch(`http://127.0.0.1:${port}/api/connection-qr.svg`);
+    const qr = await qrResponse.text();
+    if (
+      !health.ok
+      || pageResponse.status !== 200
+      || !page.includes("WRCG")
+      || connectResponse.status !== 200
+      || !connectPage.includes("扫码连接")
+      || qrResponse.status !== 200
+      || !qr.includes("<svg")
+    ) {
       throw new Error(`内嵌资源检查失败：health=${healthResponse.status}, page=${pageResponse.status}`);
     }
     const endpoints = getLanEndpoints();

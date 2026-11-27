@@ -1,14 +1,14 @@
 @echo off
-chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
-title WRCG 无线仪表盘 - 源码版
+chcp 65001 >nul
+title WRCG Wireless Dashboard - Source Edition
 
 where node >nul 2>nul
 if errorlevel 1 (
     echo.
-    echo 未找到 Node.js。
-    echo 这个脚本面向已安装开发环境的用户，请先安装 Node.js 20 或更高版本：
+    echo Node.js 20 or newer is required.
+    echo Install it from:
     echo https://nodejs.org/
     echo.
     pause
@@ -18,21 +18,32 @@ if errorlevel 1 (
 node -e "process.exit(Number(process.versions.node.split('.')[0]) >= 20 ? 0 : 1)"
 if errorlevel 1 (
     echo.
-    echo 当前 Node.js 版本过低，需要 20 或更高版本。
+    echo The installed Node.js version is too old.
     node --version
     echo.
     pause
     exit /b 1
 )
 
-echo 正在启动 WRCG 无线仪表盘...
+if not exist "node_modules\qrcode\package.json" (
+    echo Installing local runtime dependencies...
+    call npm install
+    if errorlevel 1 (
+        echo.
+        echo Dependency installation failed.
+        pause
+        exit /b 1
+    )
+)
+
+echo Starting WRCG Wireless Dashboard...
 echo.
 node src\desktop-entry.js
 set "EXIT_CODE=%ERRORLEVEL%"
 
 if not "%EXIT_CODE%"=="0" (
     echo.
-    echo 程序异常退出，错误码：%EXIT_CODE%
+    echo Application exited with code: %EXIT_CODE%
     pause
 )
 exit /b %EXIT_CODE%

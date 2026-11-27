@@ -11,6 +11,6 @@ call gradlew.bat --no-daemon --console=plain assembleDebug
 if errorlevel 1 exit /b 1
 
 if not exist "..\dist" mkdir "..\dist"
-copy /Y "app\build\outputs\apk\debug\app-debug.apk" "..\dist\WRCG-Dash-0.3.0-debug.apk"
+copy /Y "app\build\outputs\apk\debug\app-debug.apk" "..\dist\WRCG-Dash-1.0.0-beta-debug.apk"
 echo.
-echo APK: %CD%\..\dist\WRCG-Dash-0.3.0-debug.apk
+echo APK: %CD%\..\dist\WRCG-Dash-1.0.0-beta-debug.apk

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#071014">
+    <title>WRCG 快速连接</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/connect.css">
+  </head>
+  <body>
+    <main class="connect-shell">
+      <section class="intro">
+        <span class="eyebrow">PACENOTE · WRCG LINK</span>
+        <h1>手机扫码，直接进入表盘</h1>
+        <p>电脑与手机连接同一个 Wi-Fi 或手机热点，然后使用 Android App 首页的“扫码连接”。</p>
+        <div class="steps">
+          <span>01 启动 WRCG 仪表</span>
+          <span>02 手机扫码</span>
+          <span>03 发车</span>
+        </div>
+      </section>
+
+      <section class="qr-card" aria-live="polite">
+        <div class="qr-frame">
+          <img id="connectionQr" src="/api/connection-qr.svg" alt="手机连接二维码">
+        </div>
+        <div class="connection-copy">
+          <span id="connectionState">正在读取局域网地址</span>
+          <strong id="connectionAddress">--</strong>
+          <small id="connectionInterface">--</small>
+        </div>
+      </section>
+
+      <aside class="details">
+        <div>
+          <span>手机连接地址</span>
+          <code id="connectionWs">--</code>
+        </div>
+        <p id="connectionHint">正在检查可用网卡。</p>
+        <a id="dashboardLink" class="dashboard-link" href="/" target="_blank" rel="noreferrer">打开电脑端仪表</a>
+      </aside>
+    </main>
+    <script src="/connect.js" defer></script>
+  </body>
+</html>

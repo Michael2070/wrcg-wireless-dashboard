@@ -6,11 +6,18 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const {
+  buildTargetSettings,
   configureWrcgTelemetry,
   getSettingValue,
   needsTelemetryChanges,
   setSettingValue
 } = require("../src/wrcg-settings");
+
+test("WRCG telemetry rate can be configured for field surveys", () => {
+  const settings = Object.fromEntries(buildTargetSettings(60));
+  assert.equal(settings["WRC.Telemetry.TelemetryRate"], "60");
+  assert.equal(settings["WRC.Telemetry.TelemetryPort"], "20777");
+});
 
 test("WRCG telemetry settings are updated once and the original file is backed up", () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "wrcg-settings-"));

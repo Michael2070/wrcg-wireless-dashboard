@@ -24,6 +24,7 @@ const DEFAULT_TELEMETRY = Object.freeze({
   hybridState: null,
   motorPowerKw: null,
   batteryPercent: null,
+  wheelSpeedsKph: [0, 0, 0, 0],
   status: "idle"
 });
 
@@ -146,6 +147,11 @@ function normalizeTelemetry(input = {}, options = {}) {
     hybridState: normalizeHybridState(pick(input, ["hybridState", "hybrid_state"], null)),
     motorPowerKw: nullableNumber(pick(input, ["motorPowerKw", "motor_power_kw", "electricPowerKw"], null)),
     batteryPercent,
+    wheelSpeedsKph: normalizeWheelSpeeds(pick(
+      input,
+      ["wheelSpeedsKph", "wheel_speeds_kph"],
+      [0, 0, 0, 0]
+    )),
     status: String(pick(input, ["status"], "racing")).slice(0, 24),
     source: options.source || String(input.source || "unknown"),
     receivedAt: options.receivedAt || Date.now(),
@@ -162,6 +168,14 @@ function nullableNumber(value) {
 function nullableString(value) {
   if (value === null || value === undefined || value === "") return null;
   return String(value).slice(0, 24);
+}
+
+function normalizeWheelSpeeds(value) {
+  const source = Array.isArray(value) ? value.slice(0, 4) : [];
+  return [0, 1, 2, 3].map((index) => {
+    const number = Number(source[index]);
+    return Number.isFinite(number) ? number : 0;
+  });
 }
 
 function tryParseJson(buffer) {
@@ -190,7 +204,8 @@ function parseWrcg280(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 264 || buffer.length > 2048) return null;
   const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
   const f32 = (offset) => view.getFloat32(offset, true);
-  const wheelSpeeds = [f32(100), f32(104), f32(108), f32(112)].map(Math.abs);
+  const rawWheelSpeeds = [f32(100), f32(104), f32(108), f32(112)];
+  const wheelSpeeds = rawWheelSpeeds.map(Math.abs);
   const throttle = f32(116);
   const steering = f32(120);
   const brake = f32(124);
@@ -200,9 +215,27 @@ function parseWrcg280(buffer) {
   const maxRpmRaw = f32(252);
   const kersLevel = f32(160);
   const kersMaxLevel = f32(164);
-  const stageProgress = f32(12);
+  const stageTimeSeconds = f32(4);
+  const stageDistanceMeters = f32(8);
+  const stageLengthKm = f32(12);
+  const groundSpeedMps = f32(28);
 
-  const fields = [...wheelSpeeds, throttle, steering, brake, clutch, gearRaw, rpmRaw, maxRpmRaw, kersLevel, kersMaxLevel];
+  const fields = [
+    ...wheelSpeeds,
+    throttle,
+    steering,
+    brake,
+    clutch,
+    gearRaw,
+    rpmRaw,
+    maxRpmRaw,
+    kersLevel,
+    kersMaxLevel,
+    stageTimeSeconds,
+    stageDistanceMeters,
+    stageLengthKm,
+    groundSpeedMps
+  ];
   if (!fields.every(Number.isFinite)) return null;
   if (Math.max(...wheelSpeeds) > 160) return null;
   if (throttle < -0.1 || throttle > 1.1 || brake < -0.1 || brake > 1.1) return null;
@@ -210,11 +243,20 @@ function parseWrcg280(buffer) {
   if (steering < -1.1 || steering > 1.1) return null;
   if (gearRaw < -1.5 || gearRaw > 12.5) return null;
   if (rpmRaw < 0 || rpmRaw > 1500 || maxRpmRaw < 50 || maxRpmRaw > 1500) return null;
+  if (stageTimeSeconds < -1 || stageTimeSeconds > 36000) return null;
+  if (stageDistanceMeters < -10 || stageDistanceMeters > 1000000) return null;
+  if (stageLengthKm < 0 || stageLengthKm > 500) return null;
+  if (Math.abs(groundSpeedMps) > 120) return null;
 
   const gearNumber = Math.round(gearRaw);
   const hasHybridData = kersMaxLevel > 0 && kersLevel >= 0;
+  const stageLengthMeters = stageLengthKm * 1000;
+  const stageProgress = stageLengthMeters > 0
+    ? Math.max(0, Math.min(1, stageDistanceMeters / stageLengthMeters))
+    : 0;
+  const wheelSpeedKph = wheelSpeeds.reduce((sum, value) => sum + value, 0) / wheelSpeeds.length * 3.6;
   return {
-    speedKph: (wheelSpeeds.reduce((sum, value) => sum + value, 0) / wheelSpeeds.length) * 3.6,
+    speedKph: Math.abs(groundSpeedMps) > 0.01 ? Math.abs(groundSpeedMps) * 3.6 : wheelSpeedKph,
     rpm: rpmRaw * 10,
     maxRpm: maxRpmRaw * 10,
     gear: gearNumber < 0 ? "R" : gearNumber === 0 ? "N" : String(gearNumber),
@@ -224,9 +266,13 @@ function parseWrcg280(buffer) {
     // WRCG reports positive steering for a left input. The dashboard protocol
     // uses the conventional -1 = left, +1 = right representation.
     steering: -steering,
-    stageProgress: Number.isFinite(stageProgress) ? Math.max(0, Math.min(1, stageProgress)) : 0,
+    stageTimeMs: Math.max(0, stageTimeSeconds * 1000),
+    stageProgress,
+    stageDistanceKm: Math.max(0, stageDistanceMeters / 1000),
+    stageLengthKm: Math.max(0, stageLengthKm),
     batteryPercent: hasHybridData ? Math.max(0, Math.min(1, kersLevel / kersMaxLevel)) : null,
     hybridState: hasHybridData ? "idle" : null,
+    wheelSpeedsKph: rawWheelSpeeds.map((value) => value * 3.6),
     stageName: "WRCG 实时赛段",
     source: "wrcg-280"
   };

@@ -75,6 +75,12 @@ class DemoTelemetry {
 
     const data = {
       speedKph: Math.max(0, speedKph),
+      wheelSpeedsKph: [
+        Math.max(0, speedKph + Math.sin(elapsed * 8.3) * 2.2),
+        Math.max(0, speedKph + Math.sin(elapsed * 7.9 + 0.7) * 2.2),
+        Math.max(0, speedKph + Math.sin(elapsed * 9.1 + 1.3) * (brake > 0.55 ? 8 : 1.8)),
+        Math.max(0, speedKph + Math.sin(elapsed * 8.8 + 2.1) * (throttle > 0.82 ? 7 : 1.8))
+      ],
       rpm,
       maxRpm: 7800,
       gear: String(gearIndex + 1),

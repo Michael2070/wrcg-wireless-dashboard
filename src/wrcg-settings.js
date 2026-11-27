@@ -13,6 +13,16 @@ const TARGET_SETTINGS = Object.freeze([
   ["WRC.Telemetry.TelemetryRate", "30"]
 ]);
 
+function buildTargetSettings(telemetryRate = 30) {
+  const rate = Number(telemetryRate);
+  if (!Number.isInteger(rate) || rate < 1 || rate > 240) {
+    throw new Error(`Invalid telemetry rate: ${telemetryRate}`);
+  }
+  return TARGET_SETTINGS.map(([name, value]) => (
+    name === "WRC.Telemetry.TelemetryRate" ? [name, String(rate)] : [name, value]
+  ));
+}
+
 function uniquePaths(paths) {
   return paths.filter((value, index, list) => value && list.indexOf(value) === index);
 }
@@ -45,8 +55,9 @@ function setSettingValue(content, name, value) {
   return `${content.replace(/\s+$/, "")}${content.trim() ? newline : ""}${name} = ${value};${newline}`;
 }
 
-function needsTelemetryChanges(content) {
-  return TARGET_SETTINGS.some(([name, value]) => getSettingValue(content, name) !== value);
+function needsTelemetryChanges(content, telemetryRate = 30) {
+  return buildTargetSettings(telemetryRate)
+    .some(([name, value]) => getSettingValue(content, name) !== value);
 }
 
 function isWrcgRunning() {
@@ -73,7 +84,8 @@ function configureWrcgTelemetry(options = {}) {
 
   try {
     const original = fs.readFileSync(settingsPath, "utf8");
-    if (!needsTelemetryChanges(original)) {
+    const targetSettings = buildTargetSettings(options.telemetryRate ?? 30);
+    if (!needsTelemetryChanges(original, options.telemetryRate ?? 30)) {
       return {
         status: "already-configured",
         path: settingsPath,
@@ -94,7 +106,7 @@ function configureWrcgTelemetry(options = {}) {
     fs.copyFileSync(settingsPath, backupPath);
 
     let updated = original;
-    for (const [name, value] of TARGET_SETTINGS) {
+    for (const [name, value] of targetSettings) {
       updated = setSettingValue(updated, name, value);
     }
     fs.writeFileSync(settingsPath, updated, "utf8");
@@ -121,6 +133,7 @@ function escapeRegExp(value) {
 module.exports = {
   CONFIG_RELATIVE_PATH,
   TARGET_SETTINGS,
+  buildTargetSettings,
   configureWrcgTelemetry,
   findWrcgSettingsPath,
   getSettingValue,

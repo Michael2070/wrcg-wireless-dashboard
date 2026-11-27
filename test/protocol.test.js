@@ -21,6 +21,7 @@ test("telemetry aliases and ranges are normalized", () => {
     vehicle_throttle: 1.4,
     vehicle_brake: -0.2,
     vehicle_steering: 2,
+    wheelSpeedsKph: [118, 119, 120, 121],
     stage_current_time: 12.5,
     stage_progress: 0.32,
     turbo_active: true,
@@ -38,6 +39,7 @@ test("telemetry aliases and ranges are normalized", () => {
   assert.equal(frame.steering, 1);
   assert.equal(frame.stageTimeMs, 12500);
   assert.equal(frame.stageProgress, 0.32);
+  assert.deepEqual(frame.wheelSpeedsKph, [118, 119, 120, 121]);
   assert.equal(frame.source, "test");
   assert.equal(frame.sequence, 9);
   assert.equal(frame.turboActive, true);
@@ -82,7 +84,10 @@ test("Kylotonn-compatible 96-byte WRC packet is decoded when fields are plausibl
 
 test("captured WRCG 280-byte field layout is decoded", () => {
   const packet = Buffer.alloc(280);
-  packet.writeFloatLE(0.43, 12);
+  packet.writeFloatLE(42.5, 4);
+  packet.writeFloatLE(8400, 8);
+  packet.writeFloatLE(21, 12);
+  packet.writeFloatLE(33.333, 28);
   packet.writeFloatLE(10, 100);
   packet.writeFloatLE(10, 104);
   packet.writeFloatLE(10, 108);
@@ -100,7 +105,7 @@ test("captured WRCG 280-byte field layout is decoded", () => {
   const parsed = parseDatagram(packet);
   assert.equal(parsed.ok, true);
   assert.equal(parsed.kind, "wrcg-280");
-  assert.ok(Math.abs(parsed.telemetry.speedKph - 36) < 0.01);
+  assert.ok(Math.abs(parsed.telemetry.speedKph - 120) < 0.1);
   assert.equal(parsed.telemetry.rpm, 6845);
   assert.equal(parsed.telemetry.maxRpm, 8900);
   assert.equal(parsed.telemetry.gear, "3");
@@ -108,7 +113,11 @@ test("captured WRCG 280-byte field layout is decoded", () => {
   assert.ok(Math.abs(parsed.telemetry.brake - 0.06) < 0.001);
   assert.ok(Math.abs(parsed.telemetry.steering - 0.24) < 0.001);
   assert.ok(Math.abs(parsed.telemetry.clutch - 0.14) < 0.001);
-  assert.ok(Math.abs(parsed.telemetry.stageProgress - 0.43) < 0.001);
+  assert.ok(Math.abs(parsed.telemetry.stageProgress - 0.4) < 0.001);
+  assert.equal(parsed.telemetry.stageTimeMs, 42500);
+  assert.ok(Math.abs(parsed.telemetry.stageDistanceKm - 8.4) < 0.001);
+  assert.equal(parsed.telemetry.stageLengthKm, 21);
+  assert.deepEqual(parsed.telemetry.wheelSpeedsKph, [36, 36, 36, 36]);
   assert.ok(Math.abs(parsed.telemetry.batteryPercent - 0.7) < 0.001);
   assert.equal(parsed.telemetry.hybridState, "idle");
   assert.equal(parsed.telemetry.turboState, "ON");

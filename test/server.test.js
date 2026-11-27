@@ -40,6 +40,19 @@ test("server serves the dashboard, accepts JSON UDP telemetry and exposes status
   assert.equal(page.status, 200);
   assert.match(html, /WRCG 无线仪表盘/);
 
+  const connectPage = await fetch(`http://127.0.0.1:${httpPort}/connect`);
+  assert.equal(connectPage.status, 200);
+  assert.match(await connectPage.text(), /手机扫码/);
+
+  const connection = await fetch(`http://127.0.0.1:${httpPort}/api/connection-info`)
+    .then((response) => response.json());
+  assert.match(connection.wsUrl, /^ws:\/\/.+:\d+\/ws$/);
+
+  const qr = await fetch(`http://127.0.0.1:${httpPort}/api/connection-qr.svg`);
+  assert.equal(qr.status, 200);
+  assert.match(qr.headers.get("content-type"), /image\/svg\+xml/);
+  assert.match(await qr.text(), /<svg/);
+
   const sender = dgram.createSocket("udp4");
   const payload = Buffer.from(JSON.stringify({
     speedKph: 145,
@@ -73,6 +86,7 @@ test("server serves the dashboard, accepts JSON UDP telemetry and exposes status
   assert.equal(status.udp.lastPacketSize, payload.length);
   assert.equal(app.state.frame.speedKph, 145);
   assert.equal(app.state.frame.gear, "5");
+  assert.deepEqual(app.state.frame.wheelSpeedsKph, [0, 0, 0, 0]);
 });
 
 test("server serves embedded dashboard assets without a public directory", async (t) => {
@@ -144,6 +158,8 @@ test("websocket endpoint completes the upgrade and sends telemetry", async (t) =
 
   assert.equal(typeof telemetry.speedKph, "number");
   assert.equal(typeof telemetry.gear, "string");
+  assert.ok(Array.isArray(telemetry.wheelSpeedsKph));
+  assert.equal(typeof telemetry.stageProgress, "number");
   assert.equal(typeof telemetry.sentAt, "number");
   assert.equal(app.hub.clients.size, 1);
 

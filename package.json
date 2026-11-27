@@ -1,14 +1,15 @@
 {
   "name": "wrcg-wireless-dashboard",
-  "version": "0.2.0",
+  "version": "1.0.0-beta",
   "private": true,
-  "description": "WRCG wireless dashboard prototype: local UDP relay and browser/PWA gauge cluster.",
+  "description": "WRCG wireless dashboard with QR pairing, multi-theme Android instrument and local telemetry relay.",
   "main": "src/server.js",
   "type": "commonjs",
   "scripts": {
     "start": "node src/server.js",
     "start:desktop": "node src/desktop-entry.js",
     "build:desktop": "node tools/build-desktop.js",
+    "survey:wrcg": "node tools/wrcg-field-survey.js",
     "dev": "node src/server.js --open",
     "test": "node tools/run-tests.js"
   },
@@ -18,5 +19,8 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
   }
 }

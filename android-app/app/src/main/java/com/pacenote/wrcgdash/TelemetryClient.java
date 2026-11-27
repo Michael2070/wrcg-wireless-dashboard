@@ -25,7 +25,7 @@ import javax.net.ssl.SSLSocketFactory;
 final class TelemetryClient {
     interface Listener {
         void onConnectionState(int state, String detail);
-        void onTelemetry(float speedKph, float rpm, float maxRpm, String gear);
+        void onTelemetry(TelemetryFrame telemetry);
         void onLatency(long roundTripMs);
     }
 
@@ -234,7 +234,33 @@ final class TelemetryClient {
             float rpm = (float) frame.optDouble("rpm", 0);
             float maxRpm = (float) frame.optDouble("maxRpm", 8000);
             String gear = frame.optString("gear", "N");
-            mainHandler.post(() -> listener.onTelemetry(speed, rpm, maxRpm, gear));
+            float throttle = (float) frame.optDouble("throttle", 0);
+            float brake = (float) frame.optDouble("brake", 0);
+            float clutch = (float) frame.optDouble("clutch", 0);
+            float steering = (float) frame.optDouble("steering", 0);
+            org.json.JSONArray wheelArray = frame.optJSONArray("wheelSpeedsKph");
+            float[] wheels = new float[]{0f, 0f, 0f, 0f};
+            if (wheelArray != null) {
+                for (int index = 0; index < wheels.length; index += 1) {
+                    wheels[index] = (float) wheelArray.optDouble(index, 0);
+                }
+            }
+            TelemetryFrame telemetry = new TelemetryFrame(
+                speed,
+                rpm,
+                maxRpm,
+                gear,
+                throttle,
+                brake,
+                clutch,
+                steering,
+                wheels,
+                (float) frame.optDouble("stageTimeMs", 0),
+                (float) frame.optDouble("stageProgress", 0),
+                (float) frame.optDouble("stageDistanceKm", 0),
+                (float) frame.optDouble("stageLengthKm", 0)
+            );
+            mainHandler.post(() -> listener.onTelemetry(telemetry));
         } catch (Exception ignored) {
             // Ignore incomplete or non-telemetry messages.
         }
