@@ -233,7 +233,7 @@ function createDashboardServer(options = parseArgs()) {
   function buildStatus() {
     return {
       server: "online",
-      version: "1.0.0-beta",
+      version: "1.0.7-beta",
       mode: state.mode,
       source: state.source,
       uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),

@@ -11,8 +11,8 @@ android {
         applicationId "com.pacenote.wrcgdash"
         minSdk 26
         targetSdk 36
-        versionCode 10
-        versionName "1.0.0-beta"
+        versionCode 109
+        versionName "1.0.7-beta"
     }
 
     buildTypes {

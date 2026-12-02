@@ -39,8 +39,8 @@ async function build() {
   });
 
   fs.writeFileSync(SEA_CONFIG_FILE, JSON.stringify({
-    main: BUNDLE_FILE,
-    output: SEA_BLOB_FILE,
+    main: path.relative(ROOT, BUNDLE_FILE),
+    output: path.relative(ROOT, SEA_BLOB_FILE),
     disableExperimentalSEAWarning: true,
     useSnapshot: false,
     useCodeCache: false

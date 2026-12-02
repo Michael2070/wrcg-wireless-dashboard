@@ -55,6 +55,10 @@ final class DashboardView extends View {
     private boolean flashEnabled = true;
     private boolean noFlashInFifth;
     private boolean noFlashInSixth;
+    private boolean showStageLength = true;
+    private boolean showStageFinish = true;
+    private boolean showWheelSlip = true;
+    private boolean showWheelAirborne = true;
     private boolean flashRunning;
     private boolean needleAnimating;
     private int theme;
@@ -72,7 +76,6 @@ final class DashboardView extends View {
     private boolean stageLaunchTriggered;
     private long stageResultMs = -1L;
     private boolean stageResultFlashOn;
-    private float finishedStageLengthKm;
     private float stageLastTimeMs;
     private float stageLastProgress;
     private int[] bandThresholds = {3600, 4800, 6100};
@@ -204,19 +207,7 @@ final class DashboardView extends View {
 
         boolean preStart = stageTimeMs < 800 && stageDistanceKm < 0.03f;
         if (preStart) {
-            if (stageResultMs >= 0) {
-                boolean differentStageLength = Math.abs(stageLengthKm - finishedStageLengthKm) > 0.002f;
-                if (!differentStageLength && frame.throttle <= 0.03f) {
-                    stageReady = false;
-                    stageLastTimeMs = stageTimeMs;
-                    stageLastProgress = stageProgress;
-                    return;
-                }
-                stageResultMs = -1L;
-                stageLaunchTriggered = frame.throttle > 0.03f;
-                stageWasRunning = false;
-                handler.removeCallbacks(stageResultFlashRunnable);
-            } else if (previousStageTimeMs > 5000f) {
+            if (stageResultMs >= 0 || previousStageTimeMs > 5000f) {
                 stageResultMs = -1L;
                 stageLaunchTriggered = false;
                 stageWasRunning = false;
@@ -251,7 +242,6 @@ final class DashboardView extends View {
             && stageResultMs < 0
         ) {
             stageResultMs = Math.round(stageTimeMs);
-            finishedStageLengthKm = stageLengthKm;
             stageResultFlashOn = true;
             handler.removeCallbacks(stageResultFlashRunnable);
             handler.post(stageResultFlashRunnable);
@@ -281,6 +271,10 @@ final class DashboardView extends View {
         boolean redlineFlash,
         boolean newNoFlashInFifth,
         boolean newNoFlashInSixth,
+        boolean stageLengthEnabled,
+        boolean stageFinishEnabled,
+        boolean wheelSlipEnabled,
+        boolean wheelAirborneEnabled,
         int newTheme
     ) {
         if (thresholds != null && thresholds.length == 3) {
@@ -290,6 +284,10 @@ final class DashboardView extends View {
         flashEnabled = redlineFlash;
         noFlashInFifth = newNoFlashInFifth;
         noFlashInSixth = newNoFlashInSixth;
+        showStageLength = stageLengthEnabled;
+        showStageFinish = stageFinishEnabled;
+        showWheelSlip = wheelSlipEnabled;
+        showWheelAirborne = wheelAirborneEnabled;
         theme = Math.max(0, Math.min(2, newTheme));
         if (!flashEnabled) {
             handler.removeCallbacks(flashRunnable);
@@ -351,11 +349,11 @@ final class DashboardView extends View {
         float height = getHeight();
         if (width <= 0 || height <= 0) return;
 
-        if (!previewMode && stageResultMs >= 0) {
+        if (!previewMode && showStageFinish && stageResultMs >= 0) {
             drawStageResult(canvas, width, height);
             return;
         }
-        if (!previewMode && stageReady) {
+        if (!previewMode && showStageLength && stageReady) {
             drawStageReady(canvas, width, height);
             return;
         }
@@ -650,9 +648,11 @@ final class DashboardView extends View {
     private int wheelStatus(int index) {
         float ground = Math.abs(speedKph);
         float wheel = Math.abs(wheelSpeedsKph[index]);
-        if (ground > 22f && wheel < Math.max(3f, ground * 0.22f)) return 2;
+        if (ground > 22f && wheel < Math.max(3f, ground * 0.22f)) {
+            return showWheelAirborne ? 2 : 0;
+        }
         if (ground > 12f && (wheel > ground * 1.35f + 4f || wheel < ground * 0.55f - 4f)) {
-            return 1;
+            return showWheelSlip ? 1 : 0;
         }
         return 0;
     }

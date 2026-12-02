@@ -59,6 +59,10 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     private static final String PREF_FLASH = "redline_flash";
     private static final String PREF_NO_FLASH_FIFTH = "no_flash_5";
     private static final String PREF_NO_FLASH_SIXTH = "no_flash_6";
+    private static final String PREF_EXPERIMENT_STAGE_LENGTH = "experiment_stage_length";
+    private static final String PREF_EXPERIMENT_STAGE_FINISH = "experiment_stage_finish";
+    private static final String PREF_SIM_WHEEL_SLIP = "sim_wheel_slip";
+    private static final String PREF_SIM_WHEEL_AIR = "sim_wheel_air";
     private static final String DEFAULT_SERVER = "";
     private static final int DEFAULT_BAND_1 = 3600;
     private static final int DEFAULT_BAND_2 = 4800;
@@ -103,6 +107,9 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     private boolean latencyCheckActive;
     private boolean themeSelectionVisible;
     private boolean previewingTheme;
+    private boolean previewClosing;
+    private boolean immersiveLayout;
+    private Boolean appliedImmersiveMode;
     private int previewTheme;
     private long previewStartedAt;
     private String lastConnectionState = "尚未连接";
@@ -173,6 +180,24 @@ public final class MainActivity extends Activity implements TelemetryClient.List
 
         root = new FrameLayout(this);
         root.setBackgroundColor(BACKGROUND);
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            if (immersiveLayout) {
+                view.setPadding(0, 0, 0, 0);
+            } else if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets safe = insets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
+                );
+                view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+            } else {
+                view.setPadding(
+                    insets.getSystemWindowInsetLeft(),
+                    insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(),
+                    insets.getSystemWindowInsetBottom()
+                );
+            }
+            return insets;
+        });
         root.addView(dashboard, fullScreenParams());
 
         homeView = buildHome();
@@ -189,7 +214,6 @@ public final class MainActivity extends Activity implements TelemetryClient.List
 
         updateHomeStatus("尚未连接", serverUrl == null ? "请填写电脑的局域网地址" : "上次连接：" + serverUrl);
         applyImmersive(false);
-        registerDefaultBack();
 
         if (getIntent().getBooleanExtra("open_settings", false)) {
             uiHandler.postDelayed(this::openSettings, 350L);
@@ -206,7 +230,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     @Override
     protected void onResume() {
         super.onResume();
-        applyImmersive(dashboardVisible || settingsVisible || previewingTheme);
+        applyImmersive(dashboardVisible || previewingTheme);
     }
 
     @Override
@@ -214,6 +238,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         uiHandler.removeCallbacksAndMessages(null);
         unregisterSettingsBack();
         unregisterThemeBack();
+        unregisterDefaultBack();
         if (client != null) client.shutdown();
         super.onDestroy();
     }
@@ -221,7 +246,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) applyImmersive(dashboardVisible || settingsVisible || previewingTheme);
+        if (hasFocus) applyImmersive(dashboardVisible || previewingTheme);
     }
 
     // ------------------------------------------------------------------
@@ -266,21 +291,9 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         titleParams.topMargin = dp(6);
         column.addView(title, titleParams);
 
-        TextView subtitle = new TextView(this);
-        subtitle.setText("手机留在竖屏操作，开启记速器后自动横屏显示仪表。");
-        subtitle.setTextSize(13);
-        subtitle.setTextColor(TEXT_MUTED);
-        subtitle.setLineSpacing(0, 1.25f);
-        LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        subParams.topMargin = dp(8);
-        column.addView(subtitle, subParams);
-
         column.addView(buildAddressCard(), cardLayoutParams(22));
 
-        TextView launch = createGlassButton("开启记速器", true);
+        TextView launch = createGlassButton("进入仪表盘", true);
         launch.setTextSize(17);
         launch.setOnClickListener(view -> enterDashboard());
         column.addView(launch, cardLayoutParams(24));
@@ -357,7 +370,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         TextView scan = createGlassButton("扫码连接", false);
         scan.setOnClickListener(view -> startQrScan());
         LinearLayout.LayoutParams scanParams = cardLayoutParams(12);
-        scanParams.height = dp(48);
+        scan.setPadding(dp(16), dp(13), dp(16), dp(13));
         card.addView(scan, scanParams);
 
         TextView hint = new TextView(this);
@@ -436,6 +449,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         updateHomeStatus("正在连接 " + hostLabel(normalized), normalized);
 
         dashboardVisible = true;
+        registerDefaultBack();
         homeView.setVisibility(View.GONE);
         dashboard.setVisibility(View.VISIBLE);
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
@@ -449,6 +463,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         homeView.setVisibility(View.VISIBLE);
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         applyImmersive(false);
+        unregisterDefaultBack();
         if (client != null) {
             client.shutdown();
             client = null;
@@ -510,9 +525,12 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     }
 
     private void applyPressFeedback(View view) {
+        final boolean[] clickAllowed = {false};
         view.setOnTouchListener((target, event) -> {
             switch (event.getActionMasked()) {
                 case android.view.MotionEvent.ACTION_DOWN:
+                    clickAllowed[0] = true;
+                    target.setPressed(true);
                     target.animate().cancel();
                     target.animate()
                         .scaleX(0.96f)
@@ -521,30 +539,51 @@ public final class MainActivity extends Activity implements TelemetryClient.List
                         .setInterpolator(new DecelerateInterpolator())
                         .start();
                     break;
+                case android.view.MotionEvent.ACTION_MOVE:
+                    if (
+                        clickAllowed[0]
+                        && !isPointInside(target, event.getX(), event.getY(), dp(28))
+                    ) {
+                        clickAllowed[0] = false;
+                        target.setPressed(false);
+                        restorePressScale(target, 120L);
+                    }
+                    break;
                 case android.view.MotionEvent.ACTION_UP:
-                    target.performClick();
-                    target.animate().cancel();
-                    target.animate()
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .setDuration(190L)
-                        .setInterpolator(new OvershootInterpolator(2.4f))
-                        .start();
+                    boolean shouldClick = clickAllowed[0]
+                        && isPointInside(target, event.getX(), event.getY(), dp(28));
+                    clickAllowed[0] = false;
+                    target.setPressed(false);
+                    restorePressScale(target, shouldClick ? 190L : 120L);
+                    if (shouldClick) target.performClick();
                     return true;
                 case android.view.MotionEvent.ACTION_CANCEL:
-                    target.animate().cancel();
-                    target.animate()
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .setDuration(190L)
-                        .setInterpolator(new OvershootInterpolator(2.4f))
-                        .start();
+                    clickAllowed[0] = false;
+                    target.setPressed(false);
+                    restorePressScale(target, 120L);
                     return true;
                 default:
                     break;
             }
-            return event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN;
+            return true;
         });
+    }
+
+    private static boolean isPointInside(View view, float x, float y, int extraSlopPx) {
+        return x >= -extraSlopPx
+            && y >= -extraSlopPx
+            && x <= view.getWidth() + extraSlopPx
+            && y <= view.getHeight() + extraSlopPx;
+    }
+
+    private void restorePressScale(View target, long duration) {
+        target.animate().cancel();
+        target.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(duration)
+            .setInterpolator(new OvershootInterpolator(2.4f))
+            .start();
     }
 
     // ------------------------------------------------------------------
@@ -560,16 +599,19 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     }
 
     private View buildSettingsHome() {
-        LinearLayout page = buildPageShell("设置", null);
+        LinearLayout page = buildPageShell("设置");
         LinearLayout content = (LinearLayout) page.findViewWithTag("content");
 
         addNavigationRow(content, "转数与效果", this::openEffectsPage);
         addNavigationRow(content, "连接设置", this::openConnectionPage);
         addNavigationRow(content, "延迟检查", this::openLatencyPage);
+        addNavigationRow(content, "实验性功能", this::openExperimentalPage);
+        addNavigationRow(content, "模拟数据", this::openSimulationPage);
+        addNavigationRow(content, "开发者功能", this::openDeveloperPage);
 
         addSectionTitle(content, "关于软件");
         TextView about = createHelp(
-            "PACENOTE WRCG 1.0.0-beta\n"
+            "PACENOTE WRCG 1.0.7-beta\n"
                 + "原生 Android Canvas 无线拉力仪表\n"
                 + "快速连接 · 多主题 · 四轮遥测"
         );
@@ -579,7 +621,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         return page;
     }
 
-    private LinearLayout buildPageShell(String title, Runnable onBack) {
+    private LinearLayout buildPageShell(String title) {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setBackgroundColor(Color.rgb(7, 10, 12));
@@ -592,40 +634,17 @@ public final class MainActivity extends Activity implements TelemetryClient.List
             dp(58)
         ));
 
-        if (onBack != null) {
-            TextView back = createGlassButton("返回", false);
-            back.setTextSize(13);
-            back.setOnClickListener(view -> onBack.run());
-            LinearLayout.LayoutParams backParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                dp(42)
-            );
-            back.setPadding(dp(16), 0, dp(16), 0);
-            header.addView(back, backParams);
-        }
-
         TextView heading = new TextView(this);
         heading.setText(title);
         heading.setTextSize(24);
         heading.setTextColor(Color.WHITE);
         heading.setTypeface(Typeface.DEFAULT_BOLD);
-        heading.setPadding(dp(14), 0, 0, 0);
+        heading.setPadding(dp(2), dp(2), 0, 0);
         header.addView(heading, new LinearLayout.LayoutParams(
             0,
             ViewGroup.LayoutParams.WRAP_CONTENT,
             1f
         ));
-
-        if (onBack == null) {
-            TextView close = createGlassButton("关闭", false);
-            close.setTextSize(13);
-            close.setPadding(dp(16), 0, dp(16), 0);
-            close.setOnClickListener(view -> closeSettings());
-            header.addView(close, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                dp(42)
-            ));
-        }
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -687,9 +706,9 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     }
 
     private View buildThemeSelectionPage() {
-        LinearLayout page = buildPageShell("表盘主题", this::closeThemeSelection);
+        LinearLayout page = buildPageShell("表盘主题");
         LinearLayout content = (LinearLayout) page.findViewWithTag("content");
-        content.addView(createHelp("点击主题标题或预览图，进入全屏横屏模拟预览。"));
+        content.addView(createHelp("点击主题标题或预览图，进入与仪表盘一致的全屏横屏模拟预览。"));
 
         int selected = preferences.getInt(PREF_THEME, 0);
         for (int index = 0; index < THEME_NAMES.length; index += 1) {
@@ -742,13 +761,14 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         themePanel.bringToFront();
         themePanel.animate().cancel();
         themePanel.setVisibility(View.VISIBLE);
-        themePanel.setTranslationY(Math.max(root.getHeight(), dp(600)));
+        themePanel.setTranslationX(Math.max(root.getWidth(), dp(600)));
         themePanel.animate()
-            .translationY(0f)
+            .translationX(0f)
             .setDuration(280L)
             .setInterpolator(new DecelerateInterpolator())
             .start();
         registerThemeBack();
+        registerDefaultBack();
         applyImmersive(false);
     }
 
@@ -758,10 +778,13 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         themeSelectionVisible = false;
         themePanel.animate().cancel();
         themePanel.animate()
-            .translationY(Math.max(root.getHeight(), dp(600)))
+            .translationX(Math.max(root.getWidth(), dp(600)))
             .setDuration(220L)
             .setInterpolator(new AccelerateInterpolator())
-            .withEndAction(() -> themePanel.setVisibility(View.GONE))
+            .withEndAction(() -> {
+                themePanel.setVisibility(View.GONE);
+                unregisterDefaultBack();
+            })
             .start();
     }
 
@@ -769,6 +792,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         if (previewingTheme) return;
         unregisterThemeBack();
         previewingTheme = true;
+        previewClosing = false;
         previewTheme = themeIndex;
         themePanel.setVisibility(View.GONE);
         homeView.setVisibility(View.GONE);
@@ -785,23 +809,34 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     }
 
     private void exitThemePreview() {
-        if (!previewingTheme) return;
-        previewingTheme = false;
+        if (!previewingTheme || previewClosing) return;
+        previewClosing = true;
         uiHandler.removeCallbacks(previewFrameRunnable);
-        dashboard.setPreviewMode(false);
-        dashboard.setVisibility(View.GONE);
-        homeView.setVisibility(View.VISIBLE);
-        themePanel.bringToFront();
-        themePanel.setVisibility(View.VISIBLE);
-        themeSelectionVisible = true;
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-        applyImmersive(false);
-        applyDashboardSettings();
-        registerThemeBack();
+        dashboard.animate().cancel();
+        dashboard.animate()
+            .translationX(Math.max(dashboard.getWidth(), dp(600)))
+            .setDuration(220L)
+            .setInterpolator(new AccelerateInterpolator())
+            .withEndAction(() -> {
+                previewingTheme = false;
+                previewClosing = false;
+                dashboard.setPreviewMode(false);
+                dashboard.setVisibility(View.GONE);
+                dashboard.setTranslationX(0f);
+                homeView.setVisibility(View.VISIBLE);
+                themePanel.bringToFront();
+                themePanel.setVisibility(View.VISIBLE);
+                themeSelectionVisible = true;
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+                applyImmersive(false);
+                applyDashboardSettings();
+                registerThemeBack();
+            })
+            .start();
     }
 
     private void openEffectsPage() {
-        LinearLayout page = buildPageShell("转数与效果", this::closeSubpage);
+        LinearLayout page = buildPageShell("转数与效果");
         LinearLayout content = (LinearLayout) page.findViewWithTag("content");
         content.addView(createHelp("表盘按阈值着色：绿 → 黄 → 橙 → 红，红转时表盘与指针爆闪。"));
 
@@ -865,7 +900,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     }
 
     private void openConnectionPage() {
-        LinearLayout page = buildPageShell("连接设置", this::closeSubpage);
+        LinearLayout page = buildPageShell("连接设置");
         LinearLayout content = (LinearLayout) page.findViewWithTag("content");
 
         serverInput = new EditText(this);
@@ -886,7 +921,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     }
 
     private void openLatencyPage() {
-        LinearLayout page = buildPageShell("延迟检查", this::closeSubpage);
+        LinearLayout page = buildPageShell("延迟检查");
         LinearLayout content = (LinearLayout) page.findViewWithTag("content");
         latencyStatusView = createHelp(
             lastLatencyMs < 0 ? "往返延迟：尚未测量" : "当前往返延迟：" + lastLatencyMs + " ms"
@@ -901,19 +936,110 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         showSubpage(page);
     }
 
+    private void openExperimentalPage() {
+        LinearLayout page = buildPageShell("实验性功能");
+        LinearLayout content = (LinearLayout) page.findViewWithTag("content");
+        content.addView(createHelp("以下显示只在对应赛段状态满足时出现，默认开启。"));
+
+        Switch stageLength = createSwitch(
+            "赛前显示赛段长度",
+            preferences.getBoolean(PREF_EXPERIMENT_STAGE_LENGTH, true)
+        );
+        Switch stageFinish = createSwitch(
+            "赛后显示赛段总用时",
+            preferences.getBoolean(PREF_EXPERIMENT_STAGE_FINISH, true)
+        );
+        LinearLayout card = createCard();
+        card.addView(stageLength);
+        card.addView(stageFinish);
+        content.addView(card);
+
+        stageLength.setOnCheckedChangeListener((button, checked) -> {
+            preferences.edit().putBoolean(PREF_EXPERIMENT_STAGE_LENGTH, checked).apply();
+            applyDashboardSettings();
+        });
+        stageFinish.setOnCheckedChangeListener((button, checked) -> {
+            preferences.edit().putBoolean(PREF_EXPERIMENT_STAGE_FINISH, checked).apply();
+            applyDashboardSettings();
+        });
+        showSubpage(page);
+    }
+
+    private void openSimulationPage() {
+        LinearLayout page = buildPageShell("模拟数据");
+        LinearLayout content = (LinearLayout) page.findViewWithTag("content");
+        content.addView(createHelp(
+            "免责声明：打滑与腾空不是 WRCG 原生状态。它们由真实地速和四轮速度推算，"
+                + "可能受到制动抱死、压路肩、差速器和单轮离地影响。"
+        ));
+
+        Switch wheelSlip = createSwitch(
+            "显示轮胎打滑状态",
+            preferences.getBoolean(PREF_SIM_WHEEL_SLIP, true)
+        );
+        Switch wheelAir = createSwitch(
+            "显示轮胎腾空状态",
+            preferences.getBoolean(PREF_SIM_WHEEL_AIR, true)
+        );
+        LinearLayout card = createCard();
+        card.addView(wheelSlip);
+        card.addView(wheelAir);
+        content.addView(card);
+
+        wheelSlip.setOnCheckedChangeListener((button, checked) -> {
+            preferences.edit().putBoolean(PREF_SIM_WHEEL_SLIP, checked).apply();
+            applyDashboardSettings();
+        });
+        wheelAir.setOnCheckedChangeListener((button, checked) -> {
+            preferences.edit().putBoolean(PREF_SIM_WHEEL_AIR, checked).apply();
+            applyDashboardSettings();
+        });
+        showSubpage(page);
+    }
+
+    private void openDeveloperPage() {
+        LinearLayout page = buildPageShell("开发者功能");
+        LinearLayout content = (LinearLayout) page.findViewWithTag("content");
+        TextView status = createHelp(
+            "版本：1.0.7-beta\n"
+                + "协议：WRCG 280-byte / WebSocket\n"
+                + "当前状态：" + lastConnectionState + "\n"
+                + "电脑地址：" + (serverUrl == null ? "未配置" : serverUrl) + "\n"
+                + "最近延迟：" + (lastLatencyMs < 0 ? "未测量" : lastLatencyMs + " ms")
+        );
+        status.setTag("developerStatus");
+        LinearLayout card = createCard();
+        card.addView(status);
+        content.addView(card);
+
+        TextView reconnect = createGlassButton("重新建立 WebSocket 连接", true);
+        reconnect.setOnClickListener(view -> {
+            if (serverUrl == null) {
+                Toast.makeText(this, "尚未配置电脑地址", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            connect(serverUrl);
+            Toast.makeText(this, "正在重新连接", Toast.LENGTH_SHORT).show();
+        });
+        content.addView(reconnect, cardLayoutParams(10));
+        content.addView(createHelp(
+            "原始 UDP 包抓取、字段普查和桌面诊断请在电脑端使用开发者工具。"
+        ));
+        showSubpage(page);
+    }
+
     private void showSubpage(View page) {
         if (activeSubpage != null) settingsPanel.removeView(activeSubpage);
         activeSubpage = page;
+        int slideDistance = Math.max(settingsPanel.getWidth(), root.getWidth());
+        page.setTranslationX(slideDistance > 0 ? slideDistance : dp(600));
         settingsPanel.addView(page, fullScreenParams());
-        page.post(() -> {
-            page.setTranslationX(settingsPanel.getWidth());
-            page.animate()
-                .translationX(0f)
-                .setDuration(260L)
-                .setInterpolator(new DecelerateInterpolator())
-                .start();
-        });
-        applyImmersive(true);
+        page.animate()
+            .translationX(0f)
+            .setDuration(260L)
+            .setInterpolator(new DecelerateInterpolator())
+            .start();
+        applyImmersive(false);
     }
 
     private void closeSubpage() {
@@ -946,14 +1072,15 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         settingsPanel.bringToFront();
         settingsPanel.animate().cancel();
         settingsPanel.setVisibility(View.VISIBLE);
-        settingsPanel.setTranslationY(Math.max(root.getHeight(), dp(500)));
+        settingsPanel.setTranslationX(Math.max(root.getWidth(), dp(500)));
         settingsPanel.animate()
-            .translationY(0f)
+            .translationX(0f)
             .setDuration(280L)
             .setInterpolator(new DecelerateInterpolator())
             .start();
         registerSettingsBack();
-        applyImmersive(true);
+        registerDefaultBack();
+        applyImmersive(false);
     }
 
     private void closeSettings() {
@@ -962,12 +1089,15 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         settingsVisible = false;
         settingsPanel.animate().cancel();
         settingsPanel.animate()
-            .translationY(Math.max(root.getHeight(), dp(500)))
+            .translationX(Math.max(root.getWidth(), dp(500)))
             .setDuration(220L)
             .setInterpolator(new AccelerateInterpolator())
-            .withEndAction(() -> settingsPanel.setVisibility(View.GONE))
+            .withEndAction(() -> {
+                settingsPanel.setVisibility(View.GONE);
+                unregisterDefaultBack();
+            })
             .start();
-        applyImmersive(dashboardVisible);
+        applyImmersive(false);
     }
 
     private void registerDefaultBack() {
@@ -977,6 +1107,13 @@ public final class MainActivity extends Activity implements TelemetryClient.List
             OnBackInvokedDispatcher.PRIORITY_DEFAULT,
             defaultBackCallback
         );
+    }
+
+    private void unregisterDefaultBack() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 && defaultBackCallback != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(defaultBackCallback);
+            defaultBackCallback = null;
+        }
     }
 
     private void handleBack() {
@@ -1011,13 +1148,13 @@ public final class MainActivity extends Activity implements TelemetryClient.List
                 @Override
                 public void onBackProgressed(BackEvent backEvent) {
                     float progress = Math.max(0f, Math.min(1f, backEvent.getProgress()));
-                    themePanel.setTranslationY(themePanel.getHeight() * progress);
+                    themePanel.setTranslationX(themePanel.getWidth() * progress);
                 }
 
                 @Override
                 public void onBackCancelled() {
                     themePanel.animate()
-                        .translationY(0f)
+                        .translationX(0f)
                         .setDuration(180L)
                         .setInterpolator(new DecelerateInterpolator())
                         .start();
@@ -1060,7 +1197,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
                     if (activeSubpage != null) {
                         activeSubpage.setTranslationX(settingsPanel.getWidth() * progress);
                     } else {
-                        settingsPanel.setTranslationY(settingsPanel.getHeight() * progress);
+                        settingsPanel.setTranslationX(settingsPanel.getWidth() * progress);
                     }
                 }
 
@@ -1074,7 +1211,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
                             .start();
                     } else {
                         settingsPanel.animate()
-                            .translationY(0f)
+                            .translationX(0f)
                             .setDuration(180L)
                             .setInterpolator(new DecelerateInterpolator())
                             .start();
@@ -1201,6 +1338,10 @@ public final class MainActivity extends Activity implements TelemetryClient.List
             preferences.getBoolean(PREF_FLASH, true),
             preferences.getBoolean(PREF_NO_FLASH_FIFTH, false),
             preferences.getBoolean(PREF_NO_FLASH_SIXTH, false),
+            preferences.getBoolean(PREF_EXPERIMENT_STAGE_LENGTH, true),
+            preferences.getBoolean(PREF_EXPERIMENT_STAGE_FINISH, true),
+            preferences.getBoolean(PREF_SIM_WHEEL_SLIP, true),
+            preferences.getBoolean(PREF_SIM_WHEEL_AIR, true),
             themeIndex
         );
     }
@@ -1336,10 +1477,22 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     }
 
     private void applyImmersive(boolean immersive) {
+        immersiveLayout = immersive;
+        if (appliedImmersiveMode != null && appliedImmersiveMode == immersive) return;
+        appliedImmersiveMode = immersive;
         View decorView = getWindow().getDecorView();
         if (decorView == null) return;
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams attributes = getWindow().getAttributes();
+            attributes.layoutInDisplayCutoutMode = immersive
+                ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER;
+            getWindow().setAttributes(attributes);
+        }
         if (android.os.Build.VERSION.SDK_INT >= 30) {
-            getWindow().setDecorFitsSystemWindows(!immersive);
+            getWindow().setDecorFitsSystemWindows(false);
+            getWindow().setStatusBarColor(immersive ? Color.TRANSPARENT : BACKGROUND);
+            getWindow().setNavigationBarColor(immersive ? Color.TRANSPARENT : BACKGROUND);
             WindowInsetsController controller = decorView.getWindowInsetsController();
             if (controller != null) {
                 if (immersive) {
@@ -1353,6 +1506,8 @@ public final class MainActivity extends Activity implements TelemetryClient.List
                 controller.setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
             }
         } else {
+            getWindow().setStatusBarColor(immersive ? Color.TRANSPARENT : BACKGROUND);
+            getWindow().setNavigationBarColor(immersive ? Color.TRANSPARENT : BACKGROUND);
             if (immersive) {
                 decorView.setSystemUiVisibility(
                     View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -1366,6 +1521,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
                 decorView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
             }
         }
+        if (root != null) root.requestApplyInsets();
     }
 
     @Override
@@ -1381,7 +1537,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
             }
             if (state == TelemetryClient.STATE_CONNECTED) {
                 updateHomeStatus("已连接 · " + (serverUrl == null ? "" : hostLabel(serverUrl)),
-                    "点击「开启记速器」进入横屏仪表");
+                    "点击「进入仪表盘」进入横屏仪表");
                 uiHandler.removeCallbacks(latencyHeartbeat);
                 uiHandler.postDelayed(latencyHeartbeat, 1200L);
             } else if (state == TelemetryClient.STATE_CONNECTING) {
