@@ -25,6 +25,7 @@ function main() {
   options.open = !rawArgs.includes("--no-open");
   options.publicAssets = embeddedPublicAssets;
   options.captureDirectory = resolveCaptureDirectory();
+  options.dataDirectory = resolveDataDirectory();
   options.capture = !rawArgs.includes("--no-capture");
 
   if (!rawArgs.includes("--no-configure")) {
@@ -79,6 +80,11 @@ function main() {
 function resolveCaptureDirectory() {
   const base = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
   return path.join(base, "WRCG Dash", "captures");
+}
+
+function resolveDataDirectory() {
+  const base = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+  return path.join(base, "WRCG Dash", "security");
 }
 
 function launchDashboard(port) {

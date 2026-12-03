@@ -20,6 +20,7 @@ test("server serves the dashboard, accepts JSON UDP telemetry and exposes status
     port: 0,
     udpPort: 0,
     open: false,
+    secure: false,
     capture: false
   });
 
@@ -95,6 +96,7 @@ test("server serves embedded dashboard assets without a public directory", async
     port: 0,
     udpPort: 0,
     open: false,
+    secure: false,
     capture: false,
     publicAssets: {
       "index.html": "<!doctype html><title>WRCG embedded dashboard</title>",
@@ -131,6 +133,7 @@ test("websocket endpoint completes the upgrade and sends telemetry", async (t) =
     port: 0,
     udpPort: 0,
     open: false,
+    secure: false,
     capture: false
   });
 
@@ -178,6 +181,7 @@ test("server derives hybrid discharge and charge from changing KERS battery", as
     port: 0,
     udpPort: 0,
     open: false,
+    secure: false,
     capture: false
   });
   t.after(async () => {

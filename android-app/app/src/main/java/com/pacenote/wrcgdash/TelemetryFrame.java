@@ -1,6 +1,7 @@
 package com.pacenote.wrcgdash;
 
 final class TelemetryFrame {
+    /** WRCG 轮速；speedKph 是保持 WebSocket 兼容性的旧字段名。 */
     final float speedKph;
     final float rpm;
     final float maxRpm;
@@ -9,6 +10,7 @@ final class TelemetryFrame {
     final float brake;
     final float clutch;
     final float steering;
+    /** 各轮胎接地点对地速度；wheelSpeedsKph 是保持兼容性的旧字段名。 */
     final float[] wheelSpeedsKph;
     final float stageTimeMs;
     final float stageProgress;

@@ -48,6 +48,13 @@ class WebSocketClient extends EventEmitter {
     return true;
   }
 
+  sendBinary(value, maxBufferedBytes = 1024 * 1024) {
+    if (this.closed || !this.socket.writable || !Buffer.isBuffer(value)) return false;
+    if (this.socket.writableLength > maxBufferedBytes) return false;
+    this.socket.write(encodeFrame(value, 0x2));
+    return true;
+  }
+
   ping() {
     if (this.closed || !this.socket.writable) return;
     this.socket.write(encodeFrame(Buffer.alloc(0), 0x9));
@@ -100,8 +107,8 @@ class WebSocketClient extends EventEmitter {
         this.alive = true;
         continue;
       }
-      if (opcode === 0x1) {
-        this.emit("message", payload.toString("utf8"));
+      if (opcode === 0x1 || opcode === 0x2) {
+        this.emit("message", opcode === 0x1 ? payload.toString("utf8") : Buffer.from(payload), opcode === 0x2);
       }
     }
   }
@@ -119,6 +126,7 @@ class WebSocketHub {
     this.path = options.path || "/ws";
     this.clients = new Set();
     this.onMessage = options.onMessage || (() => {});
+    this.onConnection = options.onConnection || (() => {});
     this.heartbeat = setInterval(() => this.checkClients(), 15000);
     this.heartbeat.unref();
   }
@@ -146,8 +154,9 @@ class WebSocketHub {
 
     const client = new WebSocketClient(socket, request);
     this.clients.add(client);
-    client.on("message", (message) => this.onMessage(client, message));
+    client.on("message", (message, isBinary) => this.onMessage(client, message, isBinary));
     client.on("closed", () => this.clients.delete(client));
+    this.onConnection(client);
     this.emitClientCount();
   }
 

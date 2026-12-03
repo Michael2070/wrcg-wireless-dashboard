@@ -8,8 +8,10 @@ const path = require("node:path");
 const QRCode = require("qrcode");
 const { spawn } = require("node:child_process");
 const { DemoTelemetry } = require("./demo");
+const { startDiscoveryAnnouncer } = require("./discovery");
 const { PacketCapture } = require("./capture");
 const { normalizeTelemetry, parseDatagram } = require("./protocol");
+const { SecurityError, SecurityManager } = require("./security");
 const { WebSocketHub } = require("./websocket");
 
 const SOURCE_PUBLIC_DIR = path.resolve(__dirname, "..", "public");
@@ -29,6 +31,8 @@ function parseArgs(argv = process.argv.slice(2)) {
     port: Number(process.env.WRCG_DASHBOARD_PORT || 8787),
     udpPort: Number(process.env.WRCG_TELEMETRY_PORT || 20777),
     host: process.env.WRCG_DASHBOARD_HOST || "0.0.0.0",
+    secure: process.env.WRCG_SECURITY !== "off",
+    dataDirectory: process.env.WRCG_DATA_DIR || "",
     open: false
   };
   for (let index = 0; index < argv.length; index += 1) {
@@ -36,6 +40,8 @@ function parseArgs(argv = process.argv.slice(2)) {
     if (arg === "--port") options.port = Number(argv[++index]);
     else if (arg === "--udp-port") options.udpPort = Number(argv[++index]);
     else if (arg === "--host") options.host = argv[++index];
+    else if (arg === "--data-directory") options.dataDirectory = argv[++index];
+    else if (arg === "--disable-security") options.secure = false;
     else if (arg === "--open") options.open = true;
   }
   return options;
@@ -83,6 +89,25 @@ function buildConnectionInfo(port) {
       httpUrl: `http://${entry.address}:${port}`
     }))
   };
+}
+
+function normalizeRemoteAddress(value) {
+  return String(value || "").replace(/^::ffff:/, "");
+}
+
+function isLoopbackAddress(value) {
+  const address = normalizeRemoteAddress(value);
+  return address === "127.0.0.1" || address === "::1";
+}
+
+function isLoopbackRequest(request) {
+  return isLoopbackAddress(request.socket.remoteAddress);
+}
+
+function requireLocalRequest(request, response) {
+  if (isLoopbackRequest(request)) return true;
+  sendJson(response, 403, { error: "Local access only" });
+  return false;
 }
 
 function sendJson(response, status, value) {
@@ -197,6 +222,9 @@ function createDashboardServer(options = parseArgs()) {
   const capture = new PacketCapture({
     directory: options.captureDirectory || path.resolve(__dirname, "..", ".captures")
   });
+  const security = options.secure === false ? null : new SecurityManager({
+    dataDirectory: options.dataDirectory || path.resolve(__dirname, "..", ".wrcg-data")
+  });
 
   const state = {
     mode: "demo",
@@ -224,21 +252,35 @@ function createDashboardServer(options = parseArgs()) {
 
   const hub = new WebSocketHub({
     path: "/ws",
-    onMessage: (client, rawMessage) => {
+    onMessage: (client, rawMessage, isBinary) => {
       if (!client) return;
-      handleClientMessage(client, rawMessage);
+      handleClientMessage(client, rawMessage, isBinary);
+    },
+    onConnection: (client) => {
+      client.remoteAddress = normalizeRemoteAddress(client.remoteAddress);
+      client.localTrusted = options.localAccess !== false && isLoopbackAddress(client.remoteAddress);
+      client.authenticated = false;
+      client.onAuthenticationComplete = () => {
+        sendAuthenticatedInitial(client);
+        broadcastStatus();
+      };
     }
   });
 
+  function authenticatedClients() {
+    return [...hub.clients].filter((client) => client.authenticated);
+  }
+
   function buildStatus() {
+    const clients = authenticatedClients();
     return {
       server: "online",
-      version: "1.0.7-beta",
+      version: "1.1.0-beta",
       mode: state.mode,
       source: state.source,
       uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
-      clients: hub.clients.size,
-      clientAddresses: [...hub.clients].map((client) => client.remoteAddress),
+      clients: clients.length,
+      clientAddresses: clients.map((client) => client.remoteAddress),
       transport: {
         droppedTelemetryFrames: state.droppedTelemetryFrames,
         maxClientQueueBytes: state.maxClientQueueBytes,
@@ -258,17 +300,44 @@ function createDashboardServer(options = parseArgs()) {
     };
   }
 
+  function broadcastAuthorized(value, options = {}) {
+    let sent = 0;
+    let skipped = 0;
+    for (const client of authenticatedClients()) {
+      const ok = sendAuthorized(client, value, options.maxBufferedBytes);
+      if (ok) sent += 1;
+      else skipped += 1;
+    }
+    return { sent, skipped };
+  }
+
+  function sendAuthorized(client, value, maxBufferedBytes = 1024 * 1024) {
+    return client.secureSession && security
+      ? client.sendBinary(security.encryptForClient(client, value), maxBufferedBytes)
+      : client.sendJson(value, maxBufferedBytes);
+  }
+
+  function sendAuthenticatedInitial(client) {
+    sendAuthorized(client, { type: "status", status: buildStatus() });
+    sendAuthorized(client, {
+      type: "telemetry",
+      frame: compactFrame(state.frame, Date.now())
+    });
+  }
+
   function broadcastStatus() {
-    hub.broadcast({ type: "status", status: buildStatus() }, { maxBufferedBytes: 64 * 1024 });
+    broadcastAuthorized({ type: "status", status: buildStatus() }, { maxBufferedBytes: 64 * 1024 });
   }
 
   function broadcastFrame(force = false) {
     const now = Date.now();
     if (!force && now - state.lastBroadcastAt < 30) return;
     state.lastBroadcastAt = now;
-    const queueBytes = Math.max(0, ...[...hub.clients].map((client) => client.socket.writableLength || 0));
+    const queueBytes = Math.max(0, ...authenticatedClients().map(
+      (client) => client.socket.writableLength || 0
+    ));
     state.maxClientQueueBytes = Math.max(state.maxClientQueueBytes, queueBytes);
-    const result = hub.broadcast({
+    const result = broadcastAuthorized({
       type: "telemetry",
       frame: compactFrame(state.frame, now)
     }, { maxBufferedBytes: 2 * 1024 });
@@ -303,7 +372,11 @@ function createDashboardServer(options = parseArgs()) {
     broadcastStatus();
   }
 
-  function handleClientMessage(client, rawMessage) {
+  function handleClientMessage(client, rawMessage, isBinary) {
+    if (isBinary) {
+      client.sendJson({ type: "error", message: "Unexpected binary message" });
+      return;
+    }
     let message;
     try {
       message = JSON.parse(rawMessage);
@@ -312,18 +385,52 @@ function createDashboardServer(options = parseArgs()) {
       return;
     }
 
+    if (!client.authenticated) {
+      try {
+        if (security && message.type === "auth-hello") {
+          security.beginAuthentication(client, message);
+          return;
+        }
+        if (security && message.type === "auth-proof") {
+          security.handleAuthenticationProof(client, message);
+          return;
+        }
+        if (message.type === "hello" && (client.localTrusted || !security)) {
+          client.authenticated = true;
+          client.authMode = "local";
+          client.authMetadata = { serverId: security?.serverId || null };
+          sendAuthenticatedInitial(client);
+          broadcastStatus();
+          return;
+        }
+        throw new SecurityError("连接尚未完成安全认证", "authentication-required");
+      } catch (error) {
+        const securityError = error instanceof SecurityError
+          ? error
+          : new SecurityError(error.message || "认证失败", "authentication-failed");
+        client.sendJson({
+          type: "auth-error",
+          code: securityError.code,
+          message: securityError.message
+        });
+        client.close();
+        return;
+      }
+    }
+
     if (message.type === "hello") {
-      client.sendJson({ type: "status", status: buildStatus() });
-      client.sendJson({ type: "telemetry", frame: compactFrame(state.frame, Date.now()) });
+      sendAuthenticatedInitial(client);
       return;
     }
 
     if (message.type === "set-mode" && message.mode === "demo") {
+      if (!client.localTrusted) return;
       setDemoMode();
       return;
     }
 
     if (message.type === "capture-restart") {
+      if (!client.localTrusted) return;
       const file = capture.restart();
       broadcastStatus();
       client.sendJson({ type: "notice", message: "新的原始数据包录制已开始", file });
@@ -339,6 +446,7 @@ function createDashboardServer(options = parseArgs()) {
     const url = new URL(request.url, "http://localhost");
     try {
       if (request.method === "GET" && url.pathname === "/api/status") {
+        if (!requireLocalRequest(request, response)) return;
         sendJson(response, 200, buildStatus());
         return;
       }
@@ -349,13 +457,23 @@ function createDashboardServer(options = parseArgs()) {
       }
 
       if (request.method === "GET" && url.pathname === "/api/connection-info") {
-        sendJson(response, 200, buildConnectionInfo(server.address().port));
+        if (!requireLocalRequest(request, response)) return;
+        const connection = buildConnectionInfo(server.address().port);
+        if (security) {
+          connection.secure = true;
+          connection.pairing = security.publicPairingInfo();
+        } else {
+          connection.secure = false;
+        }
+        sendJson(response, 200, connection);
         return;
       }
 
       if (request.method === "GET" && url.pathname === "/api/connection-qr.svg") {
+        if (!requireLocalRequest(request, response)) return;
         const connection = buildConnectionInfo(server.address().port);
-        const svg = await QRCode.toString(connection.wsUrl, {
+        const qrValue = security ? security.qrPayload(connection.wsUrl) : connection.wsUrl;
+        const svg = await QRCode.toString(qrValue, {
           type: "svg",
           errorCorrectionLevel: "M",
           margin: 2,
@@ -374,13 +492,68 @@ function createDashboardServer(options = parseArgs()) {
         return;
       }
 
+      if (request.method === "GET" && url.pathname === "/api/pairing") {
+        if (!requireLocalRequest(request, response)) return;
+        sendJson(response, 200, {
+          secure: Boolean(security),
+          pairing: security?.publicPairingInfo() || null,
+          pending: security?.listPending() || [],
+          devices: security?.publicDevices() || []
+        });
+        return;
+      }
+
+      if (request.method === "POST" && url.pathname === "/api/pairing/approve") {
+        if (!requireLocalRequest(request, response)) return;
+        if (!security) throw new Error("Security is disabled");
+        const body = await readJsonBody(request);
+        security.approvePending(String(body.requestId || ""));
+        sendJson(response, 200, { ok: true });
+        return;
+      }
+
+      if (request.method === "POST" && url.pathname === "/api/pairing/deny") {
+        if (!requireLocalRequest(request, response)) return;
+        if (!security) throw new Error("Security is disabled");
+        const body = await readJsonBody(request);
+        sendJson(response, 200, { ok: security.denyPending(String(body.requestId || "")) });
+        return;
+      }
+
+      if (request.method === "POST" && url.pathname === "/api/pairing/rotate") {
+        if (!requireLocalRequest(request, response)) return;
+        if (!security) throw new Error("Security is disabled");
+        security.rotatePairing();
+        sendJson(response, 200, security.publicPairingInfo());
+        return;
+      }
+
+      if (request.method === "POST" && url.pathname === "/api/devices/rename") {
+        if (!requireLocalRequest(request, response)) return;
+        if (!security) throw new Error("Security is disabled");
+        const body = await readJsonBody(request);
+        const device = security.renameDevice(String(body.id || ""), body.name);
+        sendJson(response, device ? 200 : 404, device || { error: "Device not found" });
+        return;
+      }
+
+      if (request.method === "POST" && url.pathname === "/api/devices/remove") {
+        if (!requireLocalRequest(request, response)) return;
+        if (!security) throw new Error("Security is disabled");
+        const body = await readJsonBody(request);
+        sendJson(response, 200, { ok: security.removeDevice(String(body.id || "")) });
+        return;
+      }
+
       if (request.method === "POST" && url.pathname === "/api/demo") {
+        if (!requireLocalRequest(request, response)) return;
         setDemoMode();
         sendJson(response, 200, buildStatus());
         return;
       }
 
       if (request.method === "POST" && url.pathname === "/api/capture/restart") {
+        if (!requireLocalRequest(request, response)) return;
         const file = capture.restart();
         broadcastStatus();
         sendJson(response, 200, { ok: true, file });
@@ -388,6 +561,7 @@ function createDashboardServer(options = parseArgs()) {
       }
 
       if (request.method === "POST" && url.pathname === "/api/client-log") {
+        if (!requireLocalRequest(request, response)) return;
         const body = await readJsonBody(request);
         state.lastClientMetrics = { receivedAt: Date.now(), ...body };
         console.log("[client]", body.message || JSON.stringify(body));
@@ -414,6 +588,7 @@ function createDashboardServer(options = parseArgs()) {
 
   const udpSocket = dgram.createSocket({ type: "udp4", reuseAddr: true });
   let udpListening = false;
+  let discovery = null;
   udpSocket.on("message", (buffer, rinfo) => {
     const now = Date.now();
     const startsNewSession = state.lastUdpAt === 0 || now - state.lastUdpAt > 2000;
@@ -447,7 +622,7 @@ function createDashboardServer(options = parseArgs()) {
       const recorded = capture.record(buffer, rinfo, now);
       if (now - state.lastAdapterBroadcastAt > 250) {
         state.lastAdapterBroadcastAt = now;
-        hub.broadcast({
+        broadcastAuthorized({
           type: "adapter",
           adapter: {
             status: "packet-detected",
@@ -513,10 +688,22 @@ function createDashboardServer(options = parseArgs()) {
 
   server.on("listening", () => {
     const httpPort = server.address().port;
+    if (security) {
+      discovery = startDiscoveryAnnouncer({
+        security,
+        endpoints: getLanEndpoints,
+        targets: () => security.discoveryTargets(),
+        securityPrimaryAddress: () => buildConnectionInfo(server.address().port).address,
+        port: () => server.address()?.port
+      });
+    }
     console.log("");
     console.log("WRCG 无线仪表盘原型已启动");
     console.log(`  本机仪表:  http://127.0.0.1:${httpPort}`);
     console.log(`  扫码连接:  http://127.0.0.1:${httpPort}/connect`);
+    if (security) {
+      console.log(`  手动验证码: ${security.publicPairingInfo().manualCode}  (2 分钟内有效)`);
+    }
     for (const endpoint of getLanEndpoints()) {
       const label = endpoint.score >= 200 ? "虚拟网卡" : "手机仪表";
       console.log(`  ${label}:  http://${endpoint.address}:${httpPort}  (${endpoint.name})`);
@@ -535,6 +722,8 @@ function createDashboardServer(options = parseArgs()) {
   function close() {
     clearInterval(demoInterval);
     clearInterval(statsInterval);
+    discovery?.close();
+    discovery = null;
     hub.close();
     try {
       udpSocket.close();

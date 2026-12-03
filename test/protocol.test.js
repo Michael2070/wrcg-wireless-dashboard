@@ -126,6 +126,31 @@ test("captured WRCG 280-byte field layout is decoded", () => {
   assert.equal(parsed.telemetry.source, "wrcg-280");
 });
 
+test("low WRCG stage times are not converted from milliseconds twice", () => {
+  const packet = Buffer.alloc(280);
+  packet.writeFloatLE(4.25, 4);
+  packet.writeFloatLE(90, 8);
+  packet.writeFloatLE(21, 12);
+  packet.writeFloatLE(4, 28);
+  for (const offset of [100, 104, 108, 112]) packet.writeFloatLE(1, offset);
+  packet.writeFloatLE(0.4, 116);
+  packet.writeFloatLE(0.02, 124);
+  packet.writeFloatLE(2, 132);
+  packet.writeFloatLE(250, 148);
+  packet.writeFloatLE(0.8, 160);
+  packet.writeFloatLE(1, 164);
+  packet.writeFloatLE(850, 252);
+
+  const parsed = parseDatagram(packet);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.telemetry.stageTimeMs, 4250);
+  const normalized = normalizeTelemetry(parsed.telemetry, {
+    source: parsed.telemetry.source,
+    sequence: 1
+  });
+  assert.equal(normalized.stageTimeMs, 4250);
+});
+
 test("demo telemetry produces a plausible moving frame", () => {
   const demo = new DemoTelemetry(1_700_000_000_000);
   const first = demo.next(1_700_000_000_000);

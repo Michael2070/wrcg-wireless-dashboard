@@ -34,7 +34,8 @@ final class ThemePreviewView extends View {
         if (width <= 0 || height <= 0) return;
         if (theme == 0) drawBands(canvas, width, height);
         else if (theme == 1) drawAnalog(canvas, width, height);
-        else drawTelemetryRig(canvas, width, height);
+        else if (theme == 2) drawTelemetryRig(canvas, width, height);
+        else drawCoreGear(canvas, width, height);
     }
 
     private void drawBands(Canvas canvas, float width, float height) {
@@ -130,6 +131,66 @@ final class ThemePreviewView extends View {
         drawWheel(canvas, width * 0.78f, height * 0.41f, height, true);
         drawWheel(canvas, width * 0.22f, height * 0.70f, height, false);
         drawWheel(canvas, width * 0.78f, height * 0.70f, height, false);
+    }
+
+    private void drawCoreGear(Canvas canvas, float width, float height) {
+        paint.setColor(Color.rgb(57, 227, 156));
+        float sideBottom = height * 0.62651f;
+        float coreBottom = height * 0.74871f;
+        canvas.drawRect(0f, 0f, width * 0.15078f, sideBottom, paint);
+        canvas.drawRect(width * 0.84922f, 0f, width, sideBottom, paint);
+        paint.setColor(Color.rgb(255, 197, 78));
+        canvas.drawRect(width * 0.15078f, 0f, width * 0.30234f, sideBottom, paint);
+        canvas.drawRect(width * 0.69766f, 0f, width * 0.84922f, sideBottom, paint);
+        paint.setColor(Color.rgb(255, 48, 72));
+        canvas.drawRect(width * 0.30234f, 0f, width * 0.69766f, coreBottom, paint);
+
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setTextSize(height * 0.57f);
+        text.setColor(Color.WHITE);
+        canvas.drawText("A", width * 0.5f, height * 0.455f, text);
+
+        drawCoreReadout(canvas, width * 0.145f, sideBottom, height, "8000", "RPM", height * 0.14f);
+        drawCoreReadout(canvas, width * 0.852f, sideBottom, height, "142", "KM/H", height * 0.14f);
+        drawCoreReadout(
+            canvas,
+            width * 0.5f,
+            coreBottom,
+            height,
+            "00'00''000",
+            "STAGE TIME",
+            height * 0.113f
+        );
+    }
+
+    private void drawCoreReadout(
+        Canvas canvas,
+        float centerX,
+        float areaTop,
+        float areaBottom,
+        String value,
+        String label,
+        float valueSize
+    ) {
+        float labelSize = areaBottom * 0.034f;
+        float gap = areaBottom * 0.011f;
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setTextSize(valueSize);
+        Paint.FontMetrics valueMetrics = text.getFontMetrics();
+        float valueHeight = valueMetrics.descent - valueMetrics.ascent;
+        text.setTextSize(labelSize);
+        Paint.FontMetrics labelMetrics = text.getFontMetrics();
+        float labelHeight = labelMetrics.descent - labelMetrics.ascent;
+        float totalHeight = valueHeight + gap + labelHeight;
+        float centerY = (areaTop + areaBottom) * 0.5f;
+        float valueBaseline = centerY - totalHeight * 0.5f - valueMetrics.ascent;
+        float labelBaseline = centerY + totalHeight * 0.5f - labelMetrics.descent;
+        text.setTextSize(valueSize);
+        text.setColor(Color.WHITE);
+        canvas.drawText(value, centerX, valueBaseline, text);
+        text.setTextSize(labelSize);
+        text.setColor(Color.rgb(136, 147, 153));
+        canvas.drawText(label, centerX, labelBaseline, text);
     }
 
     private void drawWheel(Canvas canvas, float cx, float cy, float height, boolean front) {

@@ -108,11 +108,13 @@ function normalizeTelemetry(input = {}, options = {}) {
   ));
   const stageTimeProvided = ["stageTimeMs", "stage_time_ms", "stageCurrentTime", "stage_current_time"]
     .some((key) => input[key] !== undefined && input[key] !== null);
+  const stageTimeUsesMilliseconds = input.stageTimeMs !== undefined && input.stageTimeMs !== null
+    || input.stage_time_ms !== undefined && input.stage_time_ms !== null;
   const stageTimeRaw = pick(input, ["stageTimeMs", "stage_time_ms", "stageCurrentTime", "stage_current_time"], null);
   const stageTimeMs = stageTimeProvided
-    ? stageTimeRaw > 0 && stageTimeRaw < 10000
-      ? stageTimeRaw * 1000
-      : stageTimeRaw
+    ? stageTimeUsesMilliseconds
+      ? stageTimeRaw
+      : stageTimeRaw > 0 && stageTimeRaw < 10000 ? stageTimeRaw * 1000 : stageTimeRaw
     : null;
   const deltaProvided = ["deltaMs", "delta_ms", "delta"].some((key) => input[key] !== undefined && input[key] !== null);
   const deltaRaw = pick(input, ["deltaMs", "delta_ms", "delta"], null);
@@ -204,8 +206,10 @@ function parseWrcg280(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 264 || buffer.length > 2048) return null;
   const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
   const f32 = (offset) => view.getFloat32(offset, true);
-  const rawWheelSpeeds = [f32(100), f32(104), f32(108), f32(112)];
-  const wheelSpeeds = rawWheelSpeeds.map(Math.abs);
+  // The four values are per-tire contact-patch ground speeds. The public
+  // wheelSpeedsKph field name is retained for compatibility with older clients.
+  const rawTireContactSpeeds = [f32(100), f32(104), f32(108), f32(112)];
+  const tireContactSpeeds = rawTireContactSpeeds.map(Math.abs);
   const throttle = f32(116);
   const steering = f32(120);
   const brake = f32(124);
@@ -218,10 +222,11 @@ function parseWrcg280(buffer) {
   const stageTimeSeconds = f32(4);
   const stageDistanceMeters = f32(8);
   const stageLengthKm = f32(12);
-  const groundSpeedMps = f32(28);
+  // The single speed value behaves as wheel speed, not vehicle ground speed.
+  const wheelSpeedMps = f32(28);
 
   const fields = [
-    ...wheelSpeeds,
+    ...tireContactSpeeds,
     throttle,
     steering,
     brake,
@@ -234,10 +239,10 @@ function parseWrcg280(buffer) {
     stageTimeSeconds,
     stageDistanceMeters,
     stageLengthKm,
-    groundSpeedMps
+    wheelSpeedMps
   ];
   if (!fields.every(Number.isFinite)) return null;
-  if (Math.max(...wheelSpeeds) > 160) return null;
+  if (Math.max(...tireContactSpeeds) > 160) return null;
   if (throttle < -0.1 || throttle > 1.1 || brake < -0.1 || brake > 1.1) return null;
   if (clutch < -0.1 || clutch > 1.1) return null;
   if (steering < -1.1 || steering > 1.1) return null;
@@ -246,7 +251,7 @@ function parseWrcg280(buffer) {
   if (stageTimeSeconds < -1 || stageTimeSeconds > 36000) return null;
   if (stageDistanceMeters < -10 || stageDistanceMeters > 1000000) return null;
   if (stageLengthKm < 0 || stageLengthKm > 500) return null;
-  if (Math.abs(groundSpeedMps) > 120) return null;
+  if (Math.abs(wheelSpeedMps) > 120) return null;
 
   const gearNumber = Math.round(gearRaw);
   const hasHybridData = kersMaxLevel > 0 && kersLevel >= 0;
@@ -254,9 +259,13 @@ function parseWrcg280(buffer) {
   const stageProgress = stageLengthMeters > 0
     ? Math.max(0, Math.min(1, stageDistanceMeters / stageLengthMeters))
     : 0;
-  const wheelSpeedKph = wheelSpeeds.reduce((sum, value) => sum + value, 0) / wheelSpeeds.length * 3.6;
+  const averageContactSpeedKph = tireContactSpeeds.reduce((sum, value) => sum + value, 0)
+    / tireContactSpeeds.length * 3.6;
   return {
-    speedKph: Math.abs(groundSpeedMps) > 0.01 ? Math.abs(groundSpeedMps) * 3.6 : wheelSpeedKph,
+    // Keep the existing field name so Android and browser clients remain compatible.
+    speedKph: Math.abs(wheelSpeedMps) > 0.01
+      ? Math.abs(wheelSpeedMps) * 3.6
+      : averageContactSpeedKph,
     rpm: rpmRaw * 10,
     maxRpm: maxRpmRaw * 10,
     gear: gearNumber < 0 ? "R" : gearNumber === 0 ? "N" : String(gearNumber),
@@ -272,7 +281,7 @@ function parseWrcg280(buffer) {
     stageLengthKm: Math.max(0, stageLengthKm),
     batteryPercent: hasHybridData ? Math.max(0, Math.min(1, kersLevel / kersMaxLevel)) : null,
     hybridState: hasHybridData ? "idle" : null,
-    wheelSpeedsKph: rawWheelSpeeds.map((value) => value * 3.6),
+    wheelSpeedsKph: rawTireContactSpeeds.map((value) => value * 3.6),
     stageName: "WRCG 实时赛段",
     source: "wrcg-280"
   };

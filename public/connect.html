@@ -29,6 +29,11 @@
           <span id="connectionState">正在读取局域网地址</span>
           <strong id="connectionAddress">--</strong>
           <small id="connectionInterface">--</small>
+          <div class="manual-code">
+            <span>手动连接令牌</span>
+            <strong id="manualCode">------</strong>
+            <small id="manualExpiry">每次启动自动生成</small>
+          </div>
         </div>
       </section>
 
@@ -39,6 +44,12 @@
         </div>
         <p id="connectionHint">正在检查可用网卡。</p>
         <a id="dashboardLink" class="dashboard-link" href="/" target="_blank" rel="noreferrer">打开电脑端仪表</a>
+        <div class="security-panel">
+          <h2>手动配对请求</h2>
+          <div id="pendingPairings" class="security-list">暂无待确认设备</div>
+          <h2>可信设备</h2>
+          <div id="trustedDevices" class="security-list">暂无可信设备</div>
+        </div>
       </aside>
     </main>
     <script src="/connect.js" defer></script>

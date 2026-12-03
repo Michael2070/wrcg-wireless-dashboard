@@ -25,6 +25,15 @@ final class DashboardView extends View {
     private static final int RING = Color.rgb(38, 46, 51);
     private static final int WHITE = Color.rgb(238, 243, 246);
     private static final int MUTED = Color.rgb(136, 147, 153);
+    private static final int SLIP_COLOR = Color.rgb(255, 183, 62);
+    private static final int AIRBORNE_COLOR = Color.rgb(55, 209, 255);
+    private static final float STOPPED_SPEED_KPH = 1f;
+    private static final float SEVERE_SLIP_RATIO = 1.2f;
+    private static final float SEVERE_SLIP_MARGIN_KPH = 5f;
+    private static final int WHEEL_NORMAL = 0;
+    private static final int WHEEL_SLIP = 1;
+    private static final int WHEEL_AIRBORNE = 2;
+    private static final int WHEEL_LOCKED = 3;
 
     /** 表盘起始角与总扫描角（0° 指向右侧，顺时针为正）。 */
     private static final float START_ANGLE = 135f;
@@ -42,7 +51,7 @@ final class DashboardView extends View {
     private final Rect textBounds = new Rect();
     private final Handler handler = new Handler(Looper.getMainLooper());
 
-    private float speedKph;
+    private float wheelSpeedKph;
     private float rpm;
     private float maxRpm = 8000f;
     private float rpmDisplay;
@@ -57,8 +66,8 @@ final class DashboardView extends View {
     private boolean noFlashInSixth;
     private boolean showStageLength = true;
     private boolean showStageFinish = true;
-    private boolean showWheelSlip = true;
-    private boolean showWheelAirborne = true;
+    private boolean showWheelSlip;
+    private boolean showWheelAirborne;
     private boolean flashRunning;
     private boolean needleAnimating;
     private int theme;
@@ -66,7 +75,7 @@ final class DashboardView extends View {
     private float throttle;
     private float brake;
     private float steering;
-    private float[] wheelSpeedsKph = new float[]{0f, 0f, 0f, 0f};
+    private float[] tireContactSpeedsKph = new float[]{0f, 0f, 0f, 0f};
     private float stageTimeMs;
     private float stageProgress;
     private float stageDistanceKm;
@@ -142,14 +151,14 @@ final class DashboardView extends View {
     }
 
     void setTelemetry(TelemetryFrame frame) {
-        speedKph = Math.max(0, frame.speedKph);
+        wheelSpeedKph = Math.max(0, frame.speedKph);
         rpm = Math.max(0, frame.rpm);
         maxRpm = Math.max(1000, frame.maxRpm);
         gear = frame.gear == null || frame.gear.isEmpty() ? "N" : frame.gear;
         throttle = frame.throttle;
         brake = frame.brake;
         steering = Math.max(-1f, Math.min(1f, frame.steering));
-        wheelSpeedsKph = frame.wheelSpeedsKph.clone();
+        tireContactSpeedsKph = frame.wheelSpeedsKph.clone();
         updateStageState(frame);
         receiving = true;
         handler.removeCallbacks(staleRunnable);
@@ -288,7 +297,7 @@ final class DashboardView extends View {
         showStageFinish = stageFinishEnabled;
         showWheelSlip = wheelSlipEnabled;
         showWheelAirborne = wheelAirborneEnabled;
-        theme = Math.max(0, Math.min(2, newTheme));
+        theme = Math.max(0, Math.min(3, newTheme));
         if (!flashEnabled) {
             handler.removeCallbacks(flashRunnable);
             flashOn = true;
@@ -366,6 +375,10 @@ final class DashboardView extends View {
         if (theme == 2) {
             drawTelemetryRigTheme(canvas, width, height);
             drawRedlineOverlay(canvas, width, height);
+            return;
+        }
+        if (theme == 3) {
+            drawCoreGearTheme(canvas, width, height);
             return;
         }
 
@@ -467,7 +480,7 @@ final class DashboardView extends View {
         text.setTextSize(height * 0.070f);
         text.setColor(WHITE);
         canvas.drawText(
-            String.format(java.util.Locale.US, "%03d KM/H", Math.round(speedKph)),
+            String.format(java.util.Locale.US, "%03d KM/H", Math.round(wheelSpeedKph)),
             width * 0.5f,
             height * 0.93f,
             text
@@ -489,7 +502,7 @@ final class DashboardView extends View {
         text.setColor(WHITE);
         text.setTextSize(height * 0.090f);
         canvas.drawText(
-            String.format(java.util.Locale.US, "%d KM/H", Math.round(speedKph)),
+            String.format(java.util.Locale.US, "%d KM/H", Math.round(wheelSpeedKph)),
             width * 0.5f,
             height * 0.80f,
             text
@@ -503,6 +516,134 @@ final class DashboardView extends View {
         drawTelemetryWheel(canvas, width * 0.20f, height * 0.73f, height, 2, false);
         drawTelemetryWheel(canvas, width * 0.80f, height * 0.73f, height, 3, false);
         drawStatus(canvas, width, height);
+    }
+
+    private void drawCoreGearTheme(Canvas canvas, float width, float height) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(BACKGROUND);
+        canvas.drawRect(0, 0, width, height, paint);
+
+        boolean outerActive = redline || rpm >= bandThresholds[0];
+        boolean middleActive = redline || rpm >= bandThresholds[1];
+        boolean coreActive = redline || rpm >= bandThresholds[2];
+        float sideBottom = height * 0.62651f;
+        float coreBottom = height * 0.74871f;
+        drawCoreColumn(canvas, 0f, width * 0.15078f, sideBottom, GREEN, outerActive);
+        drawCoreColumn(canvas, width * 0.15078f, width * 0.30234f,
+            sideBottom, YELLOW, middleActive);
+        drawCoreColumn(canvas, width * 0.69766f, width * 0.84922f,
+            sideBottom, YELLOW, middleActive);
+        drawCoreColumn(canvas, width * 0.84922f, width, sideBottom, GREEN, outerActive);
+
+        RectF core = new RectF(
+            width * 0.30234f,
+            0f,
+            width * 0.69766f,
+            coreBottom
+        );
+        boolean flashing = redline && shouldFlash() && flashOn;
+        paint.setColor(flashing
+            ? RED
+            : coreActive ? Color.rgb(137, 10, 28) : BACKGROUND);
+        canvas.drawRect(core, paint);
+
+        drawCoreGear(canvas, width * 0.5f, height * 0.385f, height * 0.57f);
+
+        drawCenteredReadout(
+            canvas,
+            width * 0.145f,
+            sideBottom,
+            height,
+            String.format(java.util.Locale.US, "%04d", Math.round(rpm)),
+            "RPM",
+            height * 0.140f
+        );
+        drawCenteredReadout(
+            canvas,
+            width * 0.852f,
+            sideBottom,
+            height,
+            String.format(java.util.Locale.US, "%03d", Math.round(wheelSpeedKph)),
+            "KM/H",
+            height * 0.140f
+        );
+        drawCenteredReadout(
+            canvas,
+            width * 0.5f,
+            coreBottom,
+            height,
+            formatStageTime(Math.round(stageTimeMs)),
+            "STAGE TIME",
+            height * 0.113f
+        );
+    }
+
+    private void drawCoreColumn(
+        Canvas canvas,
+        float left,
+        float right,
+        float bottom,
+        int activeColor,
+        boolean active
+    ) {
+        int color;
+        if (activeColor == GREEN) {
+            color = active ? GREEN : BACKGROUND;
+        } else if (activeColor == YELLOW) {
+            color = active ? YELLOW : BACKGROUND;
+        } else {
+            color = active ? ORANGE : BACKGROUND;
+        }
+        paint.setColor(color);
+        canvas.drawRect(left, 0f, right, bottom, paint);
+    }
+
+    private void drawCoreGear(
+        Canvas canvas,
+        float centerX,
+        float centerY,
+        float targetHeight
+    ) {
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        text.setTextSize(100f);
+        text.getTextBounds(gear, 0, gear.length(), textBounds);
+        text.setTextSize(100f * targetHeight / Math.max(1f, textBounds.height()));
+        text.getTextBounds(gear, 0, gear.length(), textBounds);
+        text.setColor(WHITE);
+        canvas.drawText(gear, centerX, centerY - textBounds.exactCenterY(), text);
+    }
+
+    private void drawCenteredReadout(
+        Canvas canvas,
+        float centerX,
+        float areaTop,
+        float areaBottom,
+        String value,
+        String label,
+        float valueSize
+    ) {
+        float labelSize = areaBottom * 0.034f;
+        float gap = areaBottom * 0.011f;
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        text.setTextSize(valueSize);
+        Paint.FontMetrics valueMetrics = text.getFontMetrics();
+        float valueHeight = valueMetrics.descent - valueMetrics.ascent;
+        text.setTextSize(labelSize);
+        Paint.FontMetrics labelMetrics = text.getFontMetrics();
+        float labelHeight = labelMetrics.descent - labelMetrics.ascent;
+        float totalHeight = valueHeight + gap + labelHeight;
+        float centerY = (areaTop + areaBottom) * 0.5f;
+        float valueBaseline = centerY - totalHeight * 0.5f - valueMetrics.ascent;
+        float labelBaseline = centerY + totalHeight * 0.5f - labelMetrics.descent;
+
+        text.setTextSize(valueSize);
+        text.setColor(WHITE);
+        canvas.drawText(value, centerX, valueBaseline, text);
+        text.setTextSize(labelSize);
+        text.setColor(MUTED);
+        canvas.drawText(label, centerX, labelBaseline, text);
     }
 
     private void drawTopRpmBar(Canvas canvas, float left, float top, float width, float height) {
@@ -604,9 +745,11 @@ final class DashboardView extends View {
         boolean front
     ) {
         int status = wheelStatus(index);
-        int color = status == 1
-            ? Color.rgb(255, 183, 62)
-            : status == 2 ? Color.rgb(55, 209, 255) : GREEN;
+        int color = status == WHEEL_SLIP
+            ? SLIP_COLOR
+            : status == WHEEL_AIRBORNE
+                ? AIRBORNE_COLOR
+                : status == WHEEL_LOCKED ? RED : GREEN;
         canvas.save();
         canvas.rotate(front ? steering * 24f : 0f, cx, cy);
         paint.setColor(color);
@@ -639,22 +782,32 @@ final class DashboardView extends View {
         boolean leftSide = index == 0 || index == 2;
         float speedX = cx + (leftSide ? -height * 0.115f : height * 0.115f);
         text.setTextAlign(leftSide ? Paint.Align.RIGHT : Paint.Align.LEFT);
-        canvas.drawText(Math.round(Math.abs(wheelSpeedsKph[index])) + "", speedX, cy, text);
+        canvas.drawText(Math.round(Math.abs(tireContactSpeedsKph[index])) + "", speedX, cy, text);
         text.setTextSize(height * 0.028f);
         text.setColor(Color.rgb(151, 163, 168));
         canvas.drawText("KM/H", speedX, cy + height * 0.040f, text);
     }
 
     private int wheelStatus(int index) {
-        float ground = Math.abs(speedKph);
-        float wheel = Math.abs(wheelSpeedsKph[index]);
-        if (ground > 22f && wheel < Math.max(3f, ground * 0.22f)) {
-            return showWheelAirborne ? 2 : 0;
+        float wheel = Math.abs(wheelSpeedKph);
+        float contact = Math.abs(tireContactSpeedsKph[index]);
+
+        // A rotating wheel with no contact-point ground motion is off the ground.
+        if (wheel > STOPPED_SPEED_KPH && contact <= STOPPED_SPEED_KPH) {
+            return showWheelAirborne ? WHEEL_AIRBORNE : WHEEL_NORMAL;
         }
-        if (ground > 12f && (wheel > ground * 1.35f + 4f || wheel < ground * 0.55f - 4f)) {
-            return showWheelSlip ? 1 : 0;
+        // A stationary wheel sliding over moving ground is locked.
+        if (wheel <= STOPPED_SPEED_KPH && contact > STOPPED_SPEED_KPH) {
+            return showWheelSlip ? WHEEL_LOCKED : WHEEL_NORMAL;
         }
-        return 0;
+        // Strong wheel-speed excess over contact speed indicates severe spin.
+        if (
+            wheel > SEVERE_SLIP_MARGIN_KPH
+            && wheel > contact * SEVERE_SLIP_RATIO + SEVERE_SLIP_MARGIN_KPH
+        ) {
+            return showWheelSlip ? WHEEL_SLIP : WHEEL_NORMAL;
+        }
+        return WHEEL_NORMAL;
     }
 
     private static String signedPercent(int value) {
@@ -868,7 +1021,7 @@ final class DashboardView extends View {
         big.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
         big.setTextSize(height * 0.30f);
         big.setColor(WHITE);
-        String speed = String.format(java.util.Locale.US, "%d", Math.round(speedKph));
+        String speed = String.format(java.util.Locale.US, "%d", Math.round(wheelSpeedKph));
         big.getTextBounds(speed, 0, speed.length(), textBounds);
         canvas.drawText(speed, centerX, height * 0.545f, big);
 
