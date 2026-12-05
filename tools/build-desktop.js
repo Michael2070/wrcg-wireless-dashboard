@@ -59,6 +59,7 @@ async function build() {
     SEA_FUSE
   ], "注入桌面程序资源");
 
+  clearInvalidPeSignature(OUTPUT_FILE);
   verifyExecutable();
   const sha256 = hashFile(OUTPUT_FILE);
   const size = fs.statSync(OUTPUT_FILE).size;
@@ -81,6 +82,27 @@ async function build() {
   console.log(`文件大小：${(size / 1024 / 1024).toFixed(1)} MB`);
   console.log(`SHA-256：${sha256}`);
   console.log("冒烟测试：通过（已隐藏 PATH，确认不依赖目标电脑的 Node.js）");
+}
+
+function clearInvalidPeSignature(filePath) {
+  const data = fs.readFileSync(filePath);
+  if (data.length < 0x40 || data.readUInt16LE(0) !== 0x5a4d) {
+    throw new Error("桌面程序不是有效的 PE 文件");
+  }
+  const peOffset = data.readUInt32LE(0x3c);
+  if (peOffset + 24 + 2 > data.length || data.readUInt32LE(peOffset) !== 0x00004550) {
+    throw new Error("桌面程序 PE 头无效");
+  }
+  const optionalOffset = peOffset + 24;
+  const magic = data.readUInt16LE(optionalOffset);
+  const dataDirectoryOffset = optionalOffset + (magic === 0x20b ? 112 : 96);
+  const securityEntryOffset = dataDirectoryOffset + 4 * 8;
+  if (securityEntryOffset + 8 > data.length) {
+    throw new Error("桌面程序 PE 数据目录无效");
+  }
+  data.writeUInt32LE(0, securityEntryOffset);
+  data.writeUInt32LE(0, securityEntryOffset + 4);
+  fs.writeFileSync(filePath, data);
 }
 
 function embeddedPublicAssetsPlugin(assetFiles) {

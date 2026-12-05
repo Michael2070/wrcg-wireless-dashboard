@@ -1,0 +1,130 @@
+{
+  "schemaVersion": 1,
+  "id": "builtin.core",
+  "name": "CORE · 中央挡位",
+  "description": "无间隙汇聚灯柱与红色挡位核心区",
+  "author": "Michael2070",
+  "background": "#050708",
+  "palette": {
+    "low": "#39E39C",
+    "mid": "#FFC54E",
+    "high": "#FF5B2B",
+    "redline": "#FF3048",
+    "inactive": "#050708",
+    "coreActive": "#890A1C",
+    "text": "#EEF3F6",
+    "muted": "#889399"
+  },
+  "layers": [
+    {
+      "type": "rect",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 0.15078,
+      "height": 0.62651,
+      "activation": { "type": "threshold", "index": 0 },
+      "fillInactive": "inactive",
+      "fillActive": "low"
+    },
+    {
+      "type": "rect",
+      "x": 0.15078,
+      "y": 0.0,
+      "width": 0.15156,
+      "height": 0.62651,
+      "activation": { "type": "threshold", "index": 1 },
+      "fillInactive": "inactive",
+      "fillActive": "mid"
+    },
+    {
+      "type": "rect",
+      "x": 0.69766,
+      "y": 0.0,
+      "width": 0.15156,
+      "height": 0.62651,
+      "activation": { "type": "threshold", "index": 1 },
+      "fillInactive": "inactive",
+      "fillActive": "mid"
+    },
+    {
+      "type": "rect",
+      "x": 0.84922,
+      "y": 0.0,
+      "width": 0.15078,
+      "height": 0.62651,
+      "activation": { "type": "threshold", "index": 0 },
+      "fillInactive": "inactive",
+      "fillActive": "low"
+    },
+    {
+      "type": "rect",
+      "x": 0.30234,
+      "y": 0.0,
+      "width": 0.39532,
+      "height": 0.74871,
+      "activation": { "type": "threshold", "index": 2 },
+      "fillInactive": "inactive",
+      "fillActive": "coreActive",
+      "fillRedline": "redline",
+      "fillRedlineAlt": "coreActive",
+      "redlineFlashGated": true
+    },
+    {
+      "type": "text",
+      "binding": "gear",
+      "format": "gear",
+      "x": 0.5,
+      "y": 0.385,
+      "vertical": "fit-height",
+      "size": 0.57,
+      "align": "center",
+      "color": "text",
+      "font": "condensed-bold"
+    },
+    {
+      "type": "readout",
+      "binding": "rpm",
+      "format": "rpm4",
+      "x": 0.145,
+      "top": 0.62651,
+      "bottom": 1.0,
+      "valueSize": 0.14,
+      "labelSize": 0.034,
+      "gap": 0.011,
+      "valueColor": "text",
+      "labelColor": "muted",
+      "label": "RPM",
+      "font": "condensed-bold"
+    },
+    {
+      "type": "readout",
+      "binding": "speed",
+      "format": "speed3",
+      "x": 0.852,
+      "top": 0.62651,
+      "bottom": 1.0,
+      "valueSize": 0.14,
+      "labelSize": 0.034,
+      "gap": 0.011,
+      "valueColor": "text",
+      "labelColor": "muted",
+      "label": "KM/H",
+      "font": "condensed-bold"
+    },
+    {
+      "type": "readout",
+      "binding": "stageTime",
+      "format": "stageTime",
+      "x": 0.5,
+      "top": 0.74871,
+      "bottom": 1.0,
+      "valueSize": 0.113,
+      "labelSize": 0.034,
+      "gap": 0.011,
+      "valueColor": "text",
+      "labelColor": "muted",
+      "label": "STAGE TIME",
+      "font": "condensed-bold"
+    }
+  ]
+}

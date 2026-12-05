@@ -1,0 +1,208 @@
+{
+  "schemaVersion": 1,
+  "id": "builtin.06",
+  "name": "06 · 汇聚转速",
+  "description": "全屏六柱转速与超大挡位",
+  "author": "Michael2070",
+  "background": "#050708",
+  "palette": {
+    "low": "#39E39C",
+    "mid": "#FFC54E",
+    "redline": "#FF3048",
+    "redlineDim": "#7E0815",
+    "inactive": "#101619",
+    "text": "#EEF3F6",
+    "muted": "#889399",
+    "accent": "#FF5B2B",
+    "gearRedline": "#FF4858",
+    "divider": "#000000"
+  },
+  "layers": [
+    {
+      "type": "rect",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 0.1666667,
+      "height": 1.0,
+      "activation": { "type": "threshold", "index": 0 },
+      "fillInactive": "inactive",
+      "fillActive": "low",
+      "fillRedline": "redline",
+      "fillRedlineAlt": "redlineDim"
+    },
+    {
+      "type": "rect",
+      "x": 0.1666667,
+      "y": 0.0,
+      "width": 0.1666667,
+      "height": 1.0,
+      "activation": { "type": "threshold", "index": 1 },
+      "fillInactive": "inactive",
+      "fillActive": "mid",
+      "fillRedline": "redline",
+      "fillRedlineAlt": "redlineDim"
+    },
+    {
+      "type": "rect",
+      "x": 0.3333334,
+      "y": 0.0,
+      "width": 0.1666666,
+      "height": 1.0,
+      "activation": { "type": "threshold", "index": 2 },
+      "fillInactive": "inactive",
+      "fillActive": "redline",
+      "fillRedline": "redline",
+      "fillRedlineAlt": "redlineDim"
+    },
+    {
+      "type": "rect",
+      "x": 0.5,
+      "y": 0.0,
+      "width": 0.1666666,
+      "height": 1.0,
+      "activation": { "type": "threshold", "index": 2 },
+      "fillInactive": "inactive",
+      "fillActive": "redline",
+      "fillRedline": "redline",
+      "fillRedlineAlt": "redlineDim"
+    },
+    {
+      "type": "rect",
+      "x": 0.6666666,
+      "y": 0.0,
+      "width": 0.1666667,
+      "height": 1.0,
+      "activation": { "type": "threshold", "index": 1 },
+      "fillInactive": "inactive",
+      "fillActive": "mid",
+      "fillRedline": "redline",
+      "fillRedlineAlt": "redlineDim"
+    },
+    {
+      "type": "rect",
+      "x": 0.8333333,
+      "y": 0.0,
+      "width": 0.1666667,
+      "height": 1.0,
+      "activation": { "type": "threshold", "index": 0 },
+      "fillInactive": "inactive",
+      "fillActive": "low",
+      "fillRedline": "redline",
+      "fillRedlineAlt": "redlineDim"
+    },
+    {
+      "type": "rect",
+      "x": 0.1666667,
+      "y": 0.0,
+      "width": 0.0004,
+      "height": 1.0,
+      "fill": "divider"
+    },
+    {
+      "type": "rect",
+      "x": 0.3333334,
+      "y": 0.0,
+      "width": 0.0004,
+      "height": 1.0,
+      "fill": "divider"
+    },
+    {
+      "type": "rect",
+      "x": 0.5,
+      "y": 0.0,
+      "width": 0.0004,
+      "height": 1.0,
+      "fill": "divider"
+    },
+    {
+      "type": "rect",
+      "x": 0.6666666,
+      "y": 0.0,
+      "width": 0.0004,
+      "height": 1.0,
+      "fill": "divider"
+    },
+    {
+      "type": "rect",
+      "x": 0.8333333,
+      "y": 0.0,
+      "width": 0.0004,
+      "height": 1.0,
+      "fill": "divider"
+    },
+    {
+      "type": "rect",
+      "x": 0.9996,
+      "y": 0.0,
+      "width": 0.0004,
+      "height": 1.0,
+      "fill": "divider"
+    },
+    {
+      "type": "text",
+      "binding": "rpm",
+      "format": "integer",
+      "suffix": " RPM",
+      "x": 0.5,
+      "y": 0.075,
+      "vertical": "baseline",
+      "size": 0.044,
+      "align": "center",
+      "color": "text",
+      "font": "condensed-bold"
+    },
+    {
+      "type": "text",
+      "binding": "gear",
+      "format": "gear",
+      "x": 0.5,
+      "y": 0.5,
+      "vertical": "fit-height",
+      "size": 0.8,
+      "align": "center",
+      "color": "accent",
+      "redlineColor": "gearRedline",
+      "font": "condensed-bold",
+      "shadow": {
+        "color": "#000000",
+        "radius": 0.032,
+        "dy": 0.0096
+      }
+    },
+    {
+      "type": "text",
+      "binding": "speed",
+      "format": "speed3",
+      "suffix": " KM/H",
+      "x": 0.5,
+      "y": 0.93,
+      "vertical": "baseline",
+      "size": 0.07,
+      "align": "center",
+      "color": "text",
+      "font": "condensed-bold"
+    },
+    {
+      "type": "status",
+      "fontSize": 0.03,
+      "minFontSizePx": 10,
+      "dotX": 0.021,
+      "dotY": 0.9745,
+      "dotRadius": 0.0078,
+      "labelColor": "muted",
+      "liveColor": "low",
+      "connectingColor": "mid",
+      "offlineColor": "redline",
+      "font": "sans"
+    },
+    {
+      "type": "rect",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "activation": { "type": "redline-flash" },
+      "fill": "#48FF1838"
+    }
+  ]
+}

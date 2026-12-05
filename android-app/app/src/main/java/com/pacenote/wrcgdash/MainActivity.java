@@ -6,6 +6,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -25,13 +27,10 @@ import android.view.animation.AccelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.view.inputmethod.InputMethodManager;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
-import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.os.SystemClock;
@@ -42,17 +41,26 @@ import android.window.OnBackInvokedDispatcher;
 
 import com.google.zxing.integration.android.IntentIntegrator;
 import com.google.zxing.integration.android.IntentResult;
+import com.google.android.material.appbar.MaterialToolbar;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.color.MaterialColors;
+import com.google.android.material.materialswitch.MaterialSwitch;
+import com.google.android.material.slider.Slider;
+import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.textfield.TextInputLayout;
 
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 @SuppressLint({"SetTextI18n", "SourceLockedOrientationActivity"})
 public final class MainActivity extends Activity implements TelemetryClient.Listener {
     private static final String PREFS = "wrcg_dashboard";
     private static final String PREF_SERVER = "server_url";
-    private static final String PREF_THEME = "theme";
+    private static final String PREF_LEGACY_THEME = "theme";
+    private static final String PREF_THEME_ID = "theme_id";
     private static final String PREF_BAND_1 = "band_threshold_1";
     private static final String PREF_BAND_2 = "band_threshold_2";
     private static final String PREF_BAND_3 = "band_threshold_3";
@@ -62,41 +70,35 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     private static final String PREF_NO_FLASH_SIXTH = "no_flash_6";
     private static final String PREF_EXPERIMENT_STAGE_LENGTH = "experiment_stage_length";
     private static final String PREF_EXPERIMENT_STAGE_FINISH = "experiment_stage_finish";
-    private static final String PREF_SIM_WHEEL_SLIP = "sim_wheel_slip";
-    private static final String PREF_SIM_WHEEL_AIR = "sim_wheel_air";
     private static final String DEFAULT_SERVER = "";
     private static final int DEFAULT_BAND_1 = 3600;
     private static final int DEFAULT_BAND_2 = 4800;
     private static final int DEFAULT_BAND_3 = 6100;
     private static final int DEFAULT_REDLINE = 7000;
+    private static final int SURFACE_CORNER_RADIUS_DP = 24;
+    private static final int BUTTON_CORNER_RADIUS_DP = 32;
+    private static final float STANDARD_BUTTON_TEXT_SIZE_SP = 15f;
+    private static final int RPM_MIN = 1000;
+    private static final int RPM_MAX = 12000;
+    private static final int RPM_STEP = 100;
+    private static final long HIGH_LATENCY_MS = 150L;
+    private static final long LATENCY_JITTER_MS = 100L;
+    private static final long LATENCY_WARNING_HOLD_MS = 8000L;
+    private static final int CONNECTION_GREEN = Color.rgb(52, 168, 83);
+    private static final int CONNECTION_YELLOW = Color.rgb(249, 171, 0);
+    private static final int CONNECTION_RED = Color.rgb(217, 48, 37);
     private static final float PAGE_DEPTH_SCALE = 0.94f;
     private static final long PAGE_ENTER_DURATION = 320L;
     private static final long PAGE_EXIT_DURATION = 280L;
     private static final String REPOSITORY_URL =
         "https://github.com/Michael2070/wrcg-wireless-dashboard";
 
-    private static final int BACKGROUND = Color.rgb(5, 7, 8);
-    private static final int ORANGE = Color.rgb(255, 91, 43);
-    private static final int TEXT_MAIN = Color.rgb(236, 241, 244);
-    private static final int TEXT_MUTED = Color.rgb(140, 151, 157);
-    private static final int GLASS_NEUTRAL = Color.rgb(150, 162, 170);
-    private static final String[] THEME_NAMES = {
-        "06 · 汇聚转速",
-        "APEX · 指针仪表",
-        "RIG · 轮胎遥测",
-        "CORE · 中央挡位"
-    };
-    private static final String[] THEME_DESCRIPTIONS = {
-        "全屏六柱转速与超大挡位",
-        "分支收录的 270° 指针式仪表",
-        "上置转速灯条与四轮状态",
-        "横向转速灯带与红色挡位核心区"
-    };
-
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final List<Long> latencySamples = new ArrayList<>();
 
     private DashboardView dashboard;
+    private ThemeCatalog themeCatalog;
+    private String currentThemeId;
     private TelemetryClient client;
     private SharedPreferences preferences;
     private TrustedServerStore trustedServerStore;
@@ -126,14 +128,18 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     private boolean previewClosing;
     private boolean immersiveLayout;
     private Boolean appliedImmersiveMode;
-    private int previewTheme;
     private long previewStartedAt;
     private String lastConnectionState = "尚未连接";
     private long lastLatencyMs = -1L;
+    private long previousLatencyMs = -1L;
+    private long latencyWarningUntil;
+    private int lastConnectionStatus = TelemetryClient.STATE_DISCONNECTED;
+    private boolean hasConnectedOnce;
 
     private View homeView;
     private EditText homeAddressInput;
     private EditText homeManualCodeInput;
+    private View connectionStatusDot;
     private TextView homeStatus;
     private TextView homeStatusDetail;
     private boolean dashboardVisible;
@@ -179,6 +185,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
             uiHandler.postDelayed(this, 3000L);
         }
     };
+    private final Runnable connectionDotRefresh = this::updateConnectionStatusDot;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -191,13 +198,15 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         preferences = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         trustedServerStore = new TrustedServerStore(this);
         serverUrl = preferences.getString(PREF_SERVER, null);
+        themeCatalog = ThemeCatalog.load(this);
+        currentThemeId = resolveInitialThemeId();
 
         dashboard = new DashboardView(this);
         applyDashboardSettings();
         dashboard.setVisibility(View.GONE);
 
         root = new FrameLayout(this);
-        root.setBackgroundColor(BACKGROUND);
+        root.setBackgroundColor(surfaceColor());
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             if (immersiveLayout) {
                 view.setPadding(0, 0, 0, 0);
@@ -254,7 +263,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     protected void onResume() {
         super.onResume();
         applyImmersive(dashboardVisible || previewingTheme);
-        if (!dashboardVisible) startTrustedDiscovery();
+        if (!dashboardVisible && client == null) startTrustedDiscovery();
     }
 
     @Override
@@ -287,11 +296,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     private View buildHome() {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        GradientDrawable background = new GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{Color.rgb(12, 16, 20), BACKGROUND}
-        );
-        scroll.setBackground(background);
+        scroll.setBackgroundColor(surfaceColor());
         scroll.setClipToPadding(false);
 
         LinearLayout column = new LinearLayout(this);
@@ -306,40 +311,52 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         kicker.setText("PACENOTE");
         kicker.setTextSize(12);
         kicker.setLetterSpacing(0.32f);
-        kicker.setTextColor(ORANGE);
+        kicker.setTextColor(primaryColor());
         kicker.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         column.addView(kicker);
 
         TextView title = new TextView(this);
         title.setText("WRCG 无线仪表");
-        title.setTextSize(30);
-        title.setTextColor(TEXT_MAIN);
-        title.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        title.setTextSize(32);
+        title.setTextColor(onSurfaceColor());
+        title.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.addView(title, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+        connectionStatusDot = new View(this);
+        connectionStatusDot.setVisibility(View.GONE);
+        LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(dp(11), dp(11));
+        dotParams.leftMargin = dp(10);
+        titleRow.addView(connectionStatusDot, dotParams);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         );
         titleParams.topMargin = dp(6);
-        column.addView(title, titleParams);
+        column.addView(titleRow, titleParams);
 
         column.addView(buildAddressCard(), cardLayoutParams(22));
 
-        TextView launch = createGlassButton("进入仪表盘", true);
+        TextView launch = createMaterialButton("进入仪表盘", true);
         launch.setTextSize(17);
         launch.setOnClickListener(view -> enterDashboard());
         column.addView(launch, cardLayoutParams(24));
 
-        TextView themesButton = createGlassButton("表盘主题", false);
+        TextView themesButton = createMaterialButton("表盘主题", false);
         themesButton.setOnClickListener(view -> openThemeSelection());
         column.addView(themesButton, cardLayoutParams(10));
 
-        TextView settingsButton = createGlassButton("设置", false);
+        TextView settingsButton = createMaterialButton("设置", false);
         settingsButton.setOnClickListener(view -> openSettings());
         column.addView(settingsButton, cardLayoutParams(10));
 
         homeStatus = new TextView(this);
         homeStatus.setTextSize(13);
-        homeStatus.setTextColor(TEXT_MAIN);
+        homeStatus.setTextColor(onSurfaceColor());
         homeStatus.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -350,7 +367,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
 
         homeStatusDetail = new TextView(this);
         homeStatusDetail.setTextSize(12);
-        homeStatusDetail.setTextColor(TEXT_MUTED);
+        homeStatusDetail.setTextColor(onSurfaceVariantColor());
         homeStatusDetail.setLineSpacing(0, 1.2f);
         LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -365,75 +382,39 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     private View buildAddressCard() {
         LinearLayout card = createCard();
 
-        TextView label = new TextView(this);
-        label.setText("电脑局域网地址");
-        label.setTextSize(12);
-        label.setTextColor(TEXT_MUTED);
-        label.setLetterSpacing(0.12f);
-        label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        card.addView(label);
-
-        homeAddressInput = new EditText(this);
-        homeAddressInput.setSingleLine(true);
-        homeAddressInput.setBackground(null);
-        homeAddressInput.setHint("192.168.1.100:8787");
-        homeAddressInput.setHintTextColor(Color.rgb(88, 98, 104));
-        homeAddressInput.setTextColor(TEXT_MAIN);
-        homeAddressInput.setTextSize(20);
-        homeAddressInput.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        homeAddressInput = new TextInputEditText(this);
+        homeAddressInput.setTextSize(17);
         homeAddressInput.setInputType(
             InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI
         );
-        homeAddressInput.setPadding(0, dp(10), 0, dp(8));
         if (serverUrl != null && !serverUrl.isEmpty()) {
             homeAddressInput.setText(serverUrl);
         }
-        card.addView(homeAddressInput);
+        card.addView(wrapInput(
+            homeAddressInput,
+            "电脑局域网地址",
+            "192.168.1.100:8787"
+        ));
 
-        TextView tokenLabel = new TextView(this);
-        tokenLabel.setText("六位验证令牌");
-        tokenLabel.setTextSize(12);
-        tokenLabel.setTextColor(TEXT_MUTED);
-        tokenLabel.setLetterSpacing(0.12f);
-        tokenLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        LinearLayout.LayoutParams tokenLabelParams = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        tokenLabelParams.topMargin = dp(8);
-        card.addView(tokenLabel, tokenLabelParams);
-
-        homeManualCodeInput = new EditText(this);
-        homeManualCodeInput.setSingleLine(true);
-        homeManualCodeInput.setBackground(null);
-        homeManualCodeInput.setHint("仅手动连接时需要");
-        homeManualCodeInput.setHintTextColor(Color.rgb(88, 98, 104));
-        homeManualCodeInput.setTextColor(TEXT_MAIN);
-        homeManualCodeInput.setTextSize(18);
-        homeManualCodeInput.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        homeManualCodeInput = new TextInputEditText(this);
+        homeManualCodeInput.setTextSize(17);
         homeManualCodeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
         homeManualCodeInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});
-        homeManualCodeInput.setPadding(0, dp(7), 0, dp(8));
-        card.addView(homeManualCodeInput);
+        card.addView(wrapInput(
+            homeManualCodeInput,
+            "六位验证令牌",
+            "仅首次手动连接时需要"
+        ));
 
-        View divider = new View(this);
-        divider.setBackgroundColor(Color.argb(40, 255, 255, 255));
-        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            Math.max(1, dp(1))
-        );
-        card.addView(divider, dividerParams);
-
-        TextView scan = createGlassButton("扫码连接", false);
+        TextView scan = createMaterialButton("扫码连接", false);
         scan.setOnClickListener(view -> startQrScan());
         LinearLayout.LayoutParams scanParams = cardLayoutParams(12);
-        scan.setPadding(dp(16), dp(13), dp(16), dp(13));
         card.addView(scan, scanParams);
 
         TextView hint = new TextView(this);
         hint.setText("扫码会自动安全配对；手动连接需填写电脑端显示的六位令牌");
         hint.setTextSize(11);
-        hint.setTextColor(Color.rgb(120, 131, 137));
+        hint.setTextColor(onSurfaceVariantColor());
         LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
@@ -441,6 +422,39 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         hintParams.topMargin = dp(9);
         card.addView(hint, hintParams);
         return card;
+    }
+
+    private TextInputLayout wrapInput(EditText input, String label, String hint) {
+        TextInputLayout container = new TextInputLayout(this);
+        container.setBoxBackgroundMode(TextInputLayout.BOX_BACKGROUND_FILLED);
+        container.setBoxBackgroundColor(
+            themeColor(com.google.android.material.R.attr.colorSurfaceContainerHigh)
+        );
+        container.setBoxStrokeWidth(0);
+        container.setBoxStrokeWidthFocused(0);
+        container.setBoxCornerRadii(
+            dp(SURFACE_CORNER_RADIUS_DP),
+            dp(SURFACE_CORNER_RADIUS_DP),
+            dp(SURFACE_CORNER_RADIUS_DP),
+            dp(SURFACE_CORNER_RADIUS_DP)
+        );
+        container.setHint(label);
+        container.setHintTextColor(ColorStateList.valueOf(onSurfaceVariantColor()));
+        input.setSingleLine(true);
+        input.setHint(hint);
+        input.setTextColor(onSurfaceColor());
+        input.setHintTextColor(Color.TRANSPARENT);
+        container.addView(input, new TextInputLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        params.topMargin = dp(8);
+        container.setLayoutParams(params);
+        return container;
     }
 
     private void startQrScan() {
@@ -530,13 +544,19 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     }
 
     private void launchDashboard(String normalized) {
+        boolean reuseBackgroundConnection = client != null
+            && pendingPairingInvite == null
+            && normalized.equals(serverUrl)
+            && lastConnectionStatus != TelemetryClient.STATE_REJECTED;
         serverUrl = normalized;
         preferences.edit().putString(PREF_SERVER, normalized).apply();
         if (homeAddressInput != null) homeAddressInput.setText(normalized);
         dashboard.setPreviewMode(false);
         applyDashboardSettings();
-        connectPending();
-        updateHomeStatus("正在连接 " + hostLabel(normalized), normalized);
+        if (!reuseBackgroundConnection) {
+            connectPending();
+            updateHomeStatus("正在连接 " + hostLabel(normalized), normalized);
+        }
 
         dashboardVisible = true;
         stopTrustedDiscovery();
@@ -549,7 +569,13 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     }
 
     private void exitDashboard() {
+        boolean rejected = lastConnectionStatus == TelemetryClient.STATE_REJECTED;
         dashboardVisible = false;
+        if (!rejected) lastConnectionStatus = TelemetryClient.STATE_DISCONNECTED;
+        hasConnectedOnce = false;
+        previousLatencyMs = -1L;
+        latencyWarningUntil = 0L;
+        updateConnectionStatusDot();
         dashboard.setPreviewMode(false);
         dashboard.setVisibility(View.GONE);
         homeView.setVisibility(View.VISIBLE);
@@ -563,13 +589,59 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         pendingPairingInvite = null;
         pendingManualCode = "";
         pendingServerUrl = null;
-        updateHomeStatus("等待连接", "正在寻找可信电脑");
+        if (rejected) {
+            updateHomeStatus(
+                "连接被拒绝",
+                "请在电脑端重新确认连接，或使用新的扫码/六位令牌重新配对"
+            );
+        } else {
+            updateHomeStatus("等待连接", "正在寻找可信电脑");
+        }
         startTrustedDiscovery();
     }
 
     private void updateHomeStatus(String title, String detail) {
         if (homeStatus != null) homeStatus.setText(title);
         if (homeStatusDetail != null) homeStatusDetail.setText(detail == null ? "" : detail);
+    }
+
+    private void updateConnectionStatusDot() {
+        if (connectionStatusDot == null) return;
+        uiHandler.removeCallbacks(connectionDotRefresh);
+
+        int color;
+        String accessibilityLabel;
+        long now = SystemClock.uptimeMillis();
+        if (lastConnectionStatus == TelemetryClient.STATE_REJECTED) {
+            color = CONNECTION_RED;
+            accessibilityLabel = "连接被拒绝";
+        } else if (lastConnectionStatus == TelemetryClient.STATE_CONNECTED) {
+            long warningRemaining = latencyWarningUntil - now;
+            if (warningRemaining > 0L) {
+                color = CONNECTION_YELLOW;
+                accessibilityLabel = "网络延迟高或不稳定";
+                uiHandler.postDelayed(connectionDotRefresh, warningRemaining + 50L);
+            } else {
+                color = CONNECTION_GREEN;
+                accessibilityLabel = "连接正常";
+            }
+        } else if (
+            lastConnectionStatus == TelemetryClient.STATE_CONNECTING
+                && hasConnectedOnce
+        ) {
+            color = CONNECTION_YELLOW;
+            accessibilityLabel = "网络不稳定，正在重新连接";
+        } else {
+            connectionStatusDot.setVisibility(View.GONE);
+            return;
+        }
+
+        GradientDrawable dot = new GradientDrawable();
+        dot.setShape(GradientDrawable.OVAL);
+        dot.setColor(color);
+        connectionStatusDot.setBackground(dot);
+        connectionStatusDot.setContentDescription(accessibilityLabel);
+        connectionStatusDot.setVisibility(View.VISIBLE);
     }
 
     private void startTrustedDiscovery() {
@@ -584,11 +656,24 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         if (dashboardVisible || settingsVisible || themeSelectionVisible || previewingTheme) return;
         TrustedServerRecord updated = trusted.withEndpoint(discoveredUrl);
         trustedServerStore.save(updated);
+        if (client != null) {
+            if (discoveredUrl.equals(serverUrl)) {
+                updateHomeStatus(
+                    "可信电脑在线",
+                    trusted.serverName + " · 点击「进入仪表盘」查看遥测"
+                );
+            }
+            return;
+        }
+        serverUrl = discoveredUrl;
+        preferences.edit().putString(PREF_SERVER, discoveredUrl).apply();
+        if (homeAddressInput != null) homeAddressInput.setText(discoveredUrl);
         pendingPairingInvite = null;
         pendingManualCode = "";
         pendingServerUrl = discoveredUrl;
-        updateHomeStatus("发现可信电脑", trusted.serverName + " · 正在无感连接");
-        launchDashboard(discoveredUrl);
+        updateHomeStatus("可信电脑已发现", trusted.serverName + " · 正在后台建立安全连接");
+        connectPending();
+        stopTrustedDiscovery();
     }
 
     private void hideKeyboard() {
@@ -617,24 +702,36 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     }
 
     // ------------------------------------------------------------------
-    // 毛玻璃控件
+    // Material 控件
     // ------------------------------------------------------------------
 
-    private TextView createGlassButton(String label, boolean primary) {
-        TextView button = new TextView(this);
+    private MaterialButton createMaterialButton(String label, boolean primary) {
+        MaterialButton button = new MaterialButton(this);
         button.setText(label);
-        button.setTextSize(primary ? 16 : 14);
+        button.setTextSize(STANDARD_BUTTON_TEXT_SIZE_SP);
         button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        button.setTextColor(TEXT_MAIN);
+        button.setAllCaps(false);
         button.setGravity(Gravity.CENTER);
         button.setClickable(true);
         button.setFocusable(true);
-        int tint = primary ? ORANGE : GLASS_NEUTRAL;
-        button.setBackground(new GlassDrawable(dp(18), tint, dp(1.2f), primary ? 108 : 60));
-        button.setPadding(dp(18), dp(17), dp(18), dp(17));
-        if (primary) {
-            button.setShadowLayer(dp(18), 0f, dp(6), Color.argb(110, 255, 91, 43));
-        }
+        button.setInsetTop(0);
+        button.setInsetBottom(0);
+        button.setCornerRadius(dp(BUTTON_CORNER_RADIUS_DP));
+        button.setStrokeWidth(0);
+        button.setElevation(0f);
+        button.setTranslationZ(0f);
+        button.setStateListAnimator(null);
+        button.setBackgroundTintList(ColorStateList.valueOf(
+            primary
+                ? primaryColor()
+                : themeColor(com.google.android.material.R.attr.colorSecondaryContainer)
+        ));
+        button.setTextColor(
+            primary
+                ? themeColor(com.google.android.material.R.attr.colorOnPrimary)
+                : themeColor(com.google.android.material.R.attr.colorOnSecondaryContainer)
+        );
+        button.setPadding(dp(18), dp(14), dp(18), dp(14));
         applyPressFeedback(button);
         return button;
     }
@@ -707,7 +804,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
 
     private FrameLayout buildSettingsShell() {
         FrameLayout panel = new FrameLayout(this);
-        panel.setBackgroundColor(Color.rgb(7, 10, 12));
+        panel.setBackgroundColor(surfaceColor());
         settingsHome = buildSettingsHome();
         panel.addView(settingsHome, fullScreenParams());
         return panel;
@@ -721,18 +818,17 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         addNavigationRow(content, "连接设置", this::openConnectionPage);
         addNavigationRow(content, "延迟检查", this::openLatencyPage);
         addNavigationRow(content, "实验性功能", this::openExperimentalPage);
-        addNavigationRow(content, "模拟数据", this::openSimulationPage);
         addNavigationRow(content, "开发者功能", this::openDeveloperPage);
 
         addSectionTitle(content, "关于");
         TextView about = createHelp(
-            "PACENOTE WRCG 1.1.0-beta\n"
+            "PACENOTE WRCG 1.1.4\n"
                 + "原生 Android Canvas 无线拉力仪表\n\n"
                 + "开发者：Michael2070\n"
                 + "主题贡献者：jhon326"
         );
         TextView repository = createHelp("GitHub 仓库");
-        repository.setTextColor(ORANGE);
+        repository.setTextColor(primaryColor());
         repository.setClickable(true);
         repository.setFocusable(true);
         repository.setOnClickListener(view -> {
@@ -749,26 +845,20 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     private LinearLayout buildPageShell(String title) {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setBackgroundColor(Color.rgb(7, 10, 12));
+        page.setBackgroundColor(surfaceColor());
 
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(18), dp(7), dp(18), dp(7));
-        page.addView(header, new LinearLayout.LayoutParams(
+        MaterialToolbar toolbar = new MaterialToolbar(this);
+        toolbar.setTitle(title);
+        toolbar.setTitleTextColor(onSurfaceColor());
+        toolbar.setTitleTextAppearance(
+            this,
+            com.google.android.material.R.style.TextAppearance_Material3_HeadlineSmall
+        );
+        toolbar.setContentInsetStartWithNavigation(0);
+        toolbar.setContentInsetsAbsolute(dp(20), dp(20));
+        page.addView(toolbar, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(58)
-        ));
-
-        TextView heading = new TextView(this);
-        heading.setText(title);
-        heading.setTextSize(24);
-        heading.setTextColor(Color.WHITE);
-        heading.setTypeface(Typeface.DEFAULT_BOLD);
-        heading.setPadding(dp(2), dp(2), 0, 0);
-        header.addView(heading, new LinearLayout.LayoutParams(
-            0,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            1f
+            dp(64)
         ));
 
         ScrollView scroll = new ScrollView(this);
@@ -782,7 +872,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         LinearLayout content = new LinearLayout(this);
         content.setTag("content");
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(20), 0, dp(20), dp(26));
+        content.setPadding(dp(20), dp(4), dp(20), dp(28));
         scroll.addView(content, new ScrollView.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
@@ -791,41 +881,20 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     }
 
     private void addNavigationRow(LinearLayout parent, String title, Runnable action) {
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(17), 0, dp(14), 0);
-        row.setClickable(true);
-        row.setFocusable(true);
-        row.setOnClickListener(view -> action.run());
-        row.setBackground(new GlassDrawable(dp(14), GLASS_NEUTRAL, dp(1f), 48));
-        applyPressFeedback(row);
-
-        TextView titleView = new TextView(this);
-        titleView.setText(title);
-        titleView.setTextSize(17);
-        titleView.setTextColor(Color.rgb(229, 235, 237));
-        row.addView(titleView, new LinearLayout.LayoutParams(
-            0,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            1f
-        ));
-        TextView arrow = new TextView(this);
-        arrow.setText("›");
-        arrow.setTextSize(28);
-        arrow.setTextColor(ORANGE);
-        row.addView(arrow);
+        MaterialButton button = createMaterialButton(title, false);
+        button.setOnClickListener(view -> action.run());
 
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(57)
+            ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        params.topMargin = dp(9);
-        parent.addView(row, params);
+        params.topMargin = dp(10);
+        parent.addView(button, params);
     }
 
     private FrameLayout buildThemeShell() {
         FrameLayout panel = new FrameLayout(this);
-        panel.setBackgroundColor(BACKGROUND);
+        panel.setBackgroundColor(surfaceColor());
         panel.addView(buildThemeSelectionPage(), fullScreenParams());
         return panel;
     }
@@ -833,15 +902,15 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     private View buildThemeSelectionPage() {
         LinearLayout page = buildPageShell("表盘主题");
         LinearLayout content = (LinearLayout) page.findViewWithTag("content");
-        content.addView(createHelp("点击主题标题或预览图，进入与仪表盘一致的全屏横屏模拟预览。"));
+        content.addView(createHelp("点击主题标题或预览图，进入与仪表盘一致的全屏横屏驾驶预览。"));
 
-        int selected = preferences.getInt(PREF_THEME, 0);
-        for (int index = 0; index < THEME_NAMES.length; index += 1) {
-            final int themeIndex = index;
+        String selected = currentThemeId;
+        for (DashboardTheme theme : themeCatalog.themes()) {
+            final String themeId = theme.id;
             LinearLayout card = createCard();
 
-            ThemePreviewView preview = new ThemePreviewView(this, index);
-            preview.setOnClickListener(view -> startThemePreview(themeIndex));
+            ThemePreviewView preview = new ThemePreviewView(this, theme);
+            preview.setOnClickListener(view -> startThemePreview(themeId));
             LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(176)
@@ -850,26 +919,33 @@ public final class MainActivity extends Activity implements TelemetryClient.List
             card.addView(preview, previewParams);
 
             TextView title = new TextView(this);
-            title.setText(THEME_NAMES[index]);
+            title.setText(theme.name);
             title.setTextSize(20);
-            title.setTextColor(TEXT_MAIN);
+            title.setTextColor(onSurfaceColor());
             title.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
-            title.setOnClickListener(view -> startThemePreview(themeIndex));
+            title.setOnClickListener(view -> startThemePreview(themeId));
             card.addView(title);
 
             TextView description = new TextView(this);
-            description.setText(THEME_DESCRIPTIONS[index]);
+            description.setText(theme.description);
             description.setTextSize(12);
-            description.setTextColor(TEXT_MUTED);
+            description.setTextColor(onSurfaceVariantColor());
             description.setPadding(0, dp(4), 0, dp(10));
             card.addView(description);
 
-            TextView action = createGlassButton(selected == index ? "当前主题" : "使用此主题", selected == index);
-            action.setEnabled(selected != index);
+            TextView action = createMaterialButton(
+                selected.equals(themeId) ? "当前主题" : "使用此主题",
+                selected.equals(themeId)
+            );
+            action.setEnabled(!selected.equals(themeId));
             action.setOnClickListener(view -> {
-                preferences.edit().putInt(PREF_THEME, themeIndex).apply();
+                currentThemeId = themeId;
+                preferences.edit()
+                    .putString(PREF_THEME_ID, themeId)
+                    .remove(PREF_LEGACY_THEME)
+                    .apply();
                 applyDashboardSettings();
-                Toast.makeText(this, "已切换到 " + THEME_NAMES[themeIndex], Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "已切换到 " + theme.name, Toast.LENGTH_SHORT).show();
                 closeThemeSelection();
             });
             card.addView(action, cardLayoutParams(4));
@@ -928,19 +1004,20 @@ public final class MainActivity extends Activity implements TelemetryClient.List
             .start();
     }
 
-    private void startThemePreview(int themeIndex) {
+    private void startThemePreview(String themeId) {
         if (previewingTheme) return;
+        DashboardTheme theme = themeCatalog.findById(themeId);
+        if (theme == null) return;
         unregisterThemeBack();
         previewingTheme = true;
         previewClosing = false;
-        previewTheme = themeIndex;
         themePanel.setVisibility(View.GONE);
         homeView.setVisibility(View.GONE);
         dashboard.setVisibility(View.VISIBLE);
         dashboard.setPreviewMode(true);
-        applyDashboardSettings(themeIndex);
+        applyDashboardSettings(themeId);
         dashboard.setEndpoint("主题预览");
-        dashboard.setConnectionState("PREVIEW", THEME_NAMES[themeIndex]);
+        dashboard.setConnectionState("PREVIEW", theme.name);
         previewStartedAt = SystemClock.uptimeMillis();
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         applyImmersive(true);
@@ -978,29 +1055,49 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     private void openEffectsPage() {
         LinearLayout page = buildPageShell("转数与效果");
         LinearLayout content = (LinearLayout) page.findViewWithTag("content");
-        content.addView(createHelp("表盘按阈值着色：绿 → 黄 → 橙 → 红，红转时表盘与指针爆闪。"));
+        content.addView(createHelp(
+            "设置转速灯条的颜色分界点。达到爆闪转速后，仪表会按当前主题显示红转效果。"
+        ));
 
+        addSectionTitle(content, "转速分级");
+        content.addView(createHelp("拖动滑块调整，步进为 100 RPM。"));
+        LinearLayout thresholdCard = createCard();
+        thresholdCard.addView(createHelp("范围 1,000–12,000 RPM"));
         ThresholdControl outer = addThresholdControl(
-            content, "绿色区结束", preferences.getInt(PREF_BAND_1, DEFAULT_BAND_1)
+            thresholdCard,
+            "绿色区结束",
+            preferences.getInt(PREF_BAND_1, DEFAULT_BAND_1),
+            Color.rgb(57, 227, 156)
         );
         ThresholdControl middle = addThresholdControl(
-            content, "黄色区结束", preferences.getInt(PREF_BAND_2, DEFAULT_BAND_2)
+            thresholdCard,
+            "黄色区结束",
+            preferences.getInt(PREF_BAND_2, DEFAULT_BAND_2),
+            Color.rgb(255, 197, 78)
         );
         ThresholdControl inner = addThresholdControl(
-            content, "橙色区结束", preferences.getInt(PREF_BAND_3, DEFAULT_BAND_3)
+            thresholdCard,
+            "橙色区结束",
+            preferences.getInt(PREF_BAND_3, DEFAULT_BAND_3),
+            Color.rgb(255, 91, 43)
         );
         ThresholdControl redline = addThresholdControl(
-            content, "爆闪触发", preferences.getInt(PREF_REDLINE, DEFAULT_REDLINE)
+            thresholdCard,
+            "爆闪触发",
+            preferences.getInt(PREF_REDLINE, DEFAULT_REDLINE),
+            Color.rgb(255, 48, 72)
         );
+        content.addView(thresholdCard);
 
-        addSectionTitle(content, "爆闪设置");
-        Switch flashSwitch = createSwitch(
+        addSectionTitle(content, "爆闪规则");
+        content.addView(createHelp("可以关闭红转爆闪，或让 5、6 挡只改变灯条颜色而不爆闪。"));
+        MaterialSwitch flashSwitch = createSwitch(
             "红转区爆闪", preferences.getBoolean(PREF_FLASH, true)
         );
-        Switch noFlashFifth = createSwitch(
+        MaterialSwitch noFlashFifth = createSwitch(
             "5挡不爆闪", preferences.getBoolean(PREF_NO_FLASH_FIFTH, false)
         );
-        Switch noFlashSixth = createSwitch(
+        MaterialSwitch noFlashSixth = createSwitch(
             "6挡不爆闪", preferences.getBoolean(PREF_NO_FLASH_SIXTH, false)
         );
         LinearLayout flashCard = createCard();
@@ -1009,7 +1106,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         flashCard.addView(noFlashSixth);
         content.addView(flashCard);
 
-        TextView save = createGlassButton("保存转数与效果", true);
+        TextView save = createMaterialButton("保存转数与效果", true);
         save.setOnClickListener(view -> {
             int outerRpm = outer.getRpm();
             int middleRpm = middle.getRpm();
@@ -1035,7 +1132,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
             applyDashboardSettings();
             Toast.makeText(this, "转数与爆闪设置已保存", Toast.LENGTH_SHORT).show();
         });
-        content.addView(save, cardLayoutParams(12));
+        content.addView(save, cardLayoutParams(10));
         showSubpage(page);
     }
 
@@ -1043,24 +1140,24 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         LinearLayout page = buildPageShell("连接设置");
         LinearLayout content = (LinearLayout) page.findViewWithTag("content");
 
-        serverInput = new EditText(this);
-        serverInput.setSingleLine(true);
+        serverInput = new TextInputEditText(this);
         serverInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         serverInput.setText(serverUrl == null ? DEFAULT_SERVER : serverUrl);
-        serverInput.setHint("192.168.1.100:8787");
-        manualCodeInput = new EditText(this);
-        manualCodeInput.setSingleLine(true);
+        manualCodeInput = new TextInputEditText(this);
         manualCodeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
         manualCodeInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});
-        manualCodeInput.setHint("六位验证令牌（仅首次手动连接）");
         connectionStatusView = createHelp(lastConnectionState);
-        TextView reconnect = createGlassButton("保存地址并重连", true);
+        TextView reconnect = createMaterialButton("保存地址并重连", true);
         reconnect.setOnClickListener(view -> reconnectFromSettings());
         LinearLayout card = createCard();
-        card.addView(serverInput);
-        card.addView(manualCodeInput);
+        card.addView(wrapInput(serverInput, "电脑局域网地址", "192.168.1.100:8787"));
+        card.addView(wrapInput(
+            manualCodeInput,
+            "六位验证令牌",
+            "仅首次手动连接时需要"
+        ));
         card.addView(connectionStatusView);
-        card.addView(reconnect);
+        card.addView(reconnect, cardLayoutParams(10));
         content.addView(card);
         content.addView(createHelp("地址可填写电脑 IPv4、IP:端口或完整 ws:// 地址。可信电脑无需再次输入令牌。"));
         addNavigationRow(content, "可信设备", this::openTrustedDevicesPage);
@@ -1087,13 +1184,10 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         for (TrustedServerRecord device : devices) {
             LinearLayout card = createCard();
             TextView endpoint = createHelp(device.wsUrl);
-            EditText name = new EditText(this);
-            name.setSingleLine(true);
+            EditText name = new TextInputEditText(this);
             name.setText(device.serverName);
-            name.setTextColor(TEXT_MAIN);
-            name.setHint("设备名称");
-            TextView saveName = createGlassButton("保存名称", false);
-            TextView remove = createGlassButton("移除此可信设备", false);
+            TextView saveName = createMaterialButton("保存名称", false);
+            TextView remove = createMaterialButton("移除此可信设备", false);
             saveName.setOnClickListener(view -> {
                 trustedServerStore.rename(device.serverId, name.getText().toString());
                 Toast.makeText(this, "可信设备名称已保存", Toast.LENGTH_SHORT).show();
@@ -1104,10 +1198,10 @@ public final class MainActivity extends Activity implements TelemetryClient.List
                 Toast.makeText(this, "已移除 " + device.serverName, Toast.LENGTH_SHORT).show();
                 refreshTrustedDevicesPage();
             });
-            card.addView(name);
+            card.addView(wrapInput(name, "设备名称", device.serverName));
             card.addView(endpoint);
-            card.addView(saveName, cardLayoutParams(8));
-            card.addView(remove, cardLayoutParams(8));
+            card.addView(saveName, cardLayoutParams(10));
+            card.addView(remove, cardLayoutParams(10));
             content.addView(card);
         }
         return page;
@@ -1131,11 +1225,11 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         latencyStatusView = createHelp(
             lastLatencyMs < 0 ? "往返延迟：尚未测量" : "当前往返延迟：" + lastLatencyMs + " ms"
         );
-        TextView test = createGlassButton("开始 10 次延迟检查", true);
+        TextView test = createMaterialButton("开始 10 次延迟检查", true);
         test.setOnClickListener(view -> beginLatencyCheck());
         LinearLayout card = createCard();
         card.addView(latencyStatusView);
-        card.addView(test);
+        card.addView(test, cardLayoutParams(10));
         content.addView(card);
         content.addView(createHelp("结果包含最小值、平均值和最大值，用于判断 Wi-Fi 或热点链路质量。"));
         showSubpage(page);
@@ -1146,11 +1240,11 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         LinearLayout content = (LinearLayout) page.findViewWithTag("content");
         content.addView(createHelp("以下显示只在对应赛段状态满足时出现，默认开启。"));
 
-        Switch stageLength = createSwitch(
+        MaterialSwitch stageLength = createSwitch(
             "赛前显示赛段长度",
             preferences.getBoolean(PREF_EXPERIMENT_STAGE_LENGTH, true)
         );
-        Switch stageFinish = createSwitch(
+        MaterialSwitch stageFinish = createSwitch(
             "赛后显示赛段总用时",
             preferences.getBoolean(PREF_EXPERIMENT_STAGE_FINISH, true)
         );
@@ -1170,43 +1264,11 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         showSubpage(page);
     }
 
-    private void openSimulationPage() {
-        LinearLayout page = buildPageShell("模拟数据");
-        LinearLayout content = (LinearLayout) page.findViewWithTag("content");
-        content.addView(createHelp(
-            "免责声明：打滑、腾空和抱死不是 WRCG 原生状态。它们由轮速与各轮胎接地点对地速度推算；"
-                + "抱死状态随“显示轮胎打滑状态”开关显示。"
-        ));
-
-        Switch wheelSlip = createSwitch(
-            "显示轮胎打滑状态",
-            preferences.getBoolean(PREF_SIM_WHEEL_SLIP, false)
-        );
-        Switch wheelAir = createSwitch(
-            "显示轮胎腾空状态",
-            preferences.getBoolean(PREF_SIM_WHEEL_AIR, false)
-        );
-        LinearLayout card = createCard();
-        card.addView(wheelSlip);
-        card.addView(wheelAir);
-        content.addView(card);
-
-        wheelSlip.setOnCheckedChangeListener((button, checked) -> {
-            preferences.edit().putBoolean(PREF_SIM_WHEEL_SLIP, checked).apply();
-            applyDashboardSettings();
-        });
-        wheelAir.setOnCheckedChangeListener((button, checked) -> {
-            preferences.edit().putBoolean(PREF_SIM_WHEEL_AIR, checked).apply();
-            applyDashboardSettings();
-        });
-        showSubpage(page);
-    }
-
     private void openDeveloperPage() {
         LinearLayout page = buildPageShell("开发者功能");
         LinearLayout content = (LinearLayout) page.findViewWithTag("content");
         TextView status = createHelp(
-            "版本：1.1.0-beta\n"
+            "版本：1.1.4\n"
                 + "协议：WRCG 280-byte / WebSocket\n"
                 + "当前状态：" + lastConnectionState + "\n"
                 + "电脑地址：" + (serverUrl == null ? "未配置" : serverUrl) + "\n"
@@ -1217,7 +1279,7 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         card.addView(status);
         content.addView(card);
 
-        TextView reconnect = createGlassButton("重新建立 WebSocket 连接", true);
+        TextView reconnect = createMaterialButton("重新建立 WebSocket 连接", true);
         reconnect.setOnClickListener(view -> {
             if (serverUrl == null) {
                 Toast.makeText(this, "尚未配置电脑地址", Toast.LENGTH_SHORT).show();
@@ -1672,10 +1734,16 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     }
 
     private void applyDashboardSettings() {
-        applyDashboardSettings(preferences.getInt(PREF_THEME, 0));
+        applyDashboardSettings(currentThemeId);
     }
 
-    private void applyDashboardSettings(int themeIndex) {
+    private void applyDashboardSettings(String themeId) {
+        DashboardTheme theme = themeCatalog.findById(themeId);
+        if (theme == null) {
+            theme = themeCatalog.defaultTheme();
+            currentThemeId = theme.id;
+            preferences.edit().putString(PREF_THEME_ID, currentThemeId).apply();
+        }
         dashboard.configure(
             new int[]{
                 preferences.getInt(PREF_BAND_1, DEFAULT_BAND_1),
@@ -1688,18 +1756,33 @@ public final class MainActivity extends Activity implements TelemetryClient.List
             preferences.getBoolean(PREF_NO_FLASH_SIXTH, false),
             preferences.getBoolean(PREF_EXPERIMENT_STAGE_LENGTH, true),
             preferences.getBoolean(PREF_EXPERIMENT_STAGE_FINISH, true),
-            preferences.getBoolean(PREF_SIM_WHEEL_SLIP, false),
-            preferences.getBoolean(PREF_SIM_WHEEL_AIR, false),
-            themeIndex
+            theme
         );
+    }
+
+    private String resolveInitialThemeId() {
+        DashboardTheme stored = themeCatalog.findById(
+            preferences.getString(PREF_THEME_ID, null)
+        );
+        if (stored != null) return stored.id;
+
+        int legacyIndex = preferences.getInt(PREF_LEGACY_THEME, 0);
+        String legacyId = legacyIndex == 1 ? "builtin.core" : "builtin.06";
+        DashboardTheme migrated = themeCatalog.findById(legacyId);
+        if (migrated == null) migrated = themeCatalog.defaultTheme();
+        preferences.edit()
+            .putString(PREF_THEME_ID, migrated.id)
+            .remove(PREF_LEGACY_THEME)
+            .apply();
+        return migrated.id;
     }
 
     private void addSectionTitle(LinearLayout parent, String value) {
         TextView title = new TextView(this);
         title.setText(value);
-        title.setTextSize(17);
-        title.setTextColor(ORANGE);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextSize(18);
+        title.setTextColor(primaryColor());
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         title.setPadding(0, dp(18), 0, dp(8));
         parent.addView(title);
     }
@@ -1707,26 +1790,30 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     private TextView createHelp(String text) {
         TextView help = new TextView(this);
         help.setText(text);
-        help.setTextSize(12);
-        help.setTextColor(TEXT_MUTED);
-        help.setLineSpacing(0, 1.22f);
+        help.setTextSize(13);
+        help.setTextColor(onSurfaceVariantColor());
+        help.setLineSpacing(0, 1.28f);
         return help;
     }
 
-    private Switch createSwitch(String text, boolean checked) {
-        Switch toggle = new Switch(this);
+    private MaterialSwitch createSwitch(String text, boolean checked) {
+        MaterialSwitch toggle = new MaterialSwitch(this);
         toggle.setText(text);
-        toggle.setTextSize(14);
+        toggle.setTextSize(15);
+        toggle.setTextColor(onSurfaceColor());
         toggle.setChecked(checked);
-        toggle.setPadding(0, dp(7), 0, dp(7));
+        toggle.setPadding(0, dp(10), 0, dp(10));
         return toggle;
     }
 
     private LinearLayout createCard() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(16), dp(14), dp(16), dp(14));
-        card.setBackground(new GlassDrawable(dp(16), GLASS_NEUTRAL, dp(1f), 42));
+        card.setPadding(dp(20), dp(16), dp(20), dp(16));
+        card.setBackground(materialSurfaceDrawable(
+            themeColor(com.google.android.material.R.attr.colorSurfaceContainer)
+        ));
+        card.setElevation(dp(1));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1746,52 +1833,85 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         return params;
     }
 
-    private void addCard(LinearLayout parent, View... children) {
-        LinearLayout card = createCard();
-        for (View child : children) {
-            if (child.getParent() != null) ((ViewGroup) child.getParent()).removeView(child);
-            card.addView(child, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ));
-        }
-        parent.addView(card);
-    }
+    private ThresholdControl addThresholdControl(
+        LinearLayout parent,
+        String title,
+        int value,
+        int accentColor
+    ) {
+        LinearLayout controlGroup = new LinearLayout(this);
+        controlGroup.setOrientation(LinearLayout.VERTICAL);
+        controlGroup.setPadding(0, dp(8), 0, dp(4));
 
-    private Button createTextButton(String text) {
-        Button button = new Button(this);
-        button.setText(text);
-        button.setAllCaps(false);
-        button.setTextSize(13);
-        return button;
-    }
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
 
-    private ThresholdControl addThresholdControl(LinearLayout parent, String title, int value) {
         TextView label = new TextView(this);
-        label.setTextSize(14);
-        label.setTextColor(Color.WHITE);
-        SeekBar seekBar = new SeekBar(this);
-        seekBar.setMax(110);
-        int clamped = Math.max(1000, Math.min(12000, value));
-        seekBar.setProgress(Math.round((clamped - 1000) / 100f));
-        ThresholdControl control = new ThresholdControl(seekBar, label, title);
+        label.setText(title);
+        label.setTextSize(15);
+        label.setTextColor(onSurfaceColor());
+        label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        header.addView(label, new LinearLayout.LayoutParams(
+            0,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            1f
+        ));
+
+        TextView valueView = new TextView(this);
+        valueView.setTextSize(16);
+        valueView.setTextColor(accentColor);
+        valueView.setGravity(Gravity.END);
+        valueView.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        header.addView(valueView);
+        controlGroup.addView(header);
+
+        Slider slider = new Slider(this);
+        slider.setValueFrom(RPM_MIN);
+        slider.setValueTo(RPM_MAX);
+        slider.setStepSize(RPM_STEP);
+        int snapped = Math.round(value / (float) RPM_STEP) * RPM_STEP;
+        int initial = Math.max(RPM_MIN, Math.min(RPM_MAX, snapped));
+        slider.setValue(initial);
+        slider.setTrackActiveTintList(ColorStateList.valueOf(accentColor));
+        slider.setTrackInactiveTintList(ColorStateList.valueOf(
+            themeColor(com.google.android.material.R.attr.colorSurfaceContainerHighest)
+        ));
+        slider.setThumbTintList(ColorStateList.valueOf(accentColor));
+        slider.setHaloTintList(ColorStateList.valueOf(Color.argb(
+            46,
+            Color.red(accentColor),
+            Color.green(accentColor),
+            Color.blue(accentColor)
+        )));
+        slider.setTrackHeight(dp(6));
+        slider.setTickVisible(false);
+        slider.setLabelFormatter(rpm -> formatRpm(Math.round(rpm)));
+
+        ThresholdControl control = new ThresholdControl(slider, valueView);
         control.refresh();
-        seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                control.refresh();
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar bar) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar bar) {
-            }
+        slider.addOnChangeListener((changedSlider, rpm, fromUser) -> {
+            control.refresh();
         });
-        addCard(parent, label, seekBar);
+
+        LinearLayout.LayoutParams sliderParams = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        sliderParams.topMargin = dp(2);
+        controlGroup.addView(slider, sliderParams);
+
+        LinearLayout.LayoutParams groupParams = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        groupParams.topMargin = parent.getChildCount() <= 1 ? dp(4) : dp(8);
+        parent.addView(controlGroup, groupParams);
         return control;
+    }
+
+    private static String formatRpm(int rpm) {
+        return String.format(Locale.US, "%,d RPM", rpm);
     }
 
     private static String normalizeServerUrl(String raw) {
@@ -1837,10 +1957,13 @@ public final class MainActivity extends Activity implements TelemetryClient.List
                 : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER;
             getWindow().setAttributes(attributes);
         }
+        boolean nightMode = (getResources().getConfiguration().uiMode
+            & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        int systemBarColor = immersive ? Color.TRANSPARENT : surfaceColor();
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
-            getWindow().setStatusBarColor(immersive ? Color.TRANSPARENT : BACKGROUND);
-            getWindow().setNavigationBarColor(immersive ? Color.TRANSPARENT : BACKGROUND);
+            getWindow().setStatusBarColor(systemBarColor);
+            getWindow().setNavigationBarColor(systemBarColor);
             WindowInsetsController controller = decorView.getWindowInsetsController();
             if (controller != null) {
                 if (immersive) {
@@ -1851,11 +1974,18 @@ public final class MainActivity extends Activity implements TelemetryClient.List
                 } else {
                     controller.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
                 }
-                controller.setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
+                controller.setSystemBarsAppearance(
+                    immersive || nightMode
+                        ? 0
+                        : WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                );
             }
         } else {
-            getWindow().setStatusBarColor(immersive ? Color.TRANSPARENT : BACKGROUND);
-            getWindow().setNavigationBarColor(immersive ? Color.TRANSPARENT : BACKGROUND);
+            getWindow().setStatusBarColor(systemBarColor);
+            getWindow().setNavigationBarColor(systemBarColor);
             if (immersive) {
                 decorView.setSystemUiVisibility(
                     View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -1875,8 +2005,11 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     @Override
     public void onConnectionState(int state, String detail) {
         runOnUiThread(() -> {
+            int previousStatus = lastConnectionStatus;
+            lastConnectionStatus = state;
             String stateLabel = state == TelemetryClient.STATE_CONNECTED ? "LIVE"
-                : state == TelemetryClient.STATE_CONNECTING ? "CONNECT" : "OFFLINE";
+                : state == TelemetryClient.STATE_CONNECTING ? "CONNECT"
+                : state == TelemetryClient.STATE_REJECTED ? "REJECTED" : "OFFLINE";
             lastConnectionState = stateLabel + " · " + detail;
             dashboard.setConnectionState(stateLabel, detail);
             if (connectionStatusView != null) {
@@ -1884,17 +2017,33 @@ public final class MainActivity extends Activity implements TelemetryClient.List
                     + (serverUrl == null ? "" : serverUrl));
             }
             if (state == TelemetryClient.STATE_CONNECTED) {
+                if (previousStatus != TelemetryClient.STATE_CONNECTED) {
+                    lastLatencyMs = -1L;
+                    previousLatencyMs = -1L;
+                    latencyWarningUntil = 0L;
+                }
+                hasConnectedOnce = true;
                 updateHomeStatus("已连接 · " + (serverUrl == null ? "" : hostLabel(serverUrl)),
-                    "点击「进入仪表盘」进入横屏仪表");
+                    "连接已在后台建立，点击「进入仪表盘」开始显示遥测");
                 uiHandler.removeCallbacks(latencyHeartbeat);
                 uiHandler.postDelayed(latencyHeartbeat, 1200L);
             } else if (state == TelemetryClient.STATE_CONNECTING) {
-                updateHomeStatus("正在连接…", detail);
+                updateHomeStatus(
+                    hasConnectedOnce ? "网络波动 · 正在重新连接" : "正在连接…",
+                    detail
+                );
+                uiHandler.removeCallbacks(latencyHeartbeat);
+            } else if (state == TelemetryClient.STATE_REJECTED) {
+                updateHomeStatus(
+                    "连接被拒绝",
+                    detail + "\n请重新验证连接或检查可信设备记录"
+                );
                 uiHandler.removeCallbacks(latencyHeartbeat);
             } else {
                 updateHomeStatus("未连接", detail + "\n确认电脑端服务已启动，且手机与电脑同一 Wi-Fi");
                 uiHandler.removeCallbacks(latencyHeartbeat);
             }
+            updateConnectionStatusDot();
         });
     }
 
@@ -1921,12 +2070,19 @@ public final class MainActivity extends Activity implements TelemetryClient.List
     @Override
     public void onLatency(long roundTripMs) {
         runOnUiThread(() -> {
+            previousLatencyMs = lastLatencyMs;
             lastLatencyMs = roundTripMs;
+            boolean unstable = previousLatencyMs >= 0L
+                && Math.abs(lastLatencyMs - previousLatencyMs) >= LATENCY_JITTER_MS;
+            if (lastLatencyMs >= HIGH_LATENCY_MS || unstable) {
+                latencyWarningUntil = SystemClock.uptimeMillis() + LATENCY_WARNING_HOLD_MS;
+            }
             if (latencyCheckActive) {
                 latencySamples.add(roundTripMs);
             } else if (latencyStatusView != null) {
                 latencyStatusView.setText("当前往返延迟：" + lastLatencyMs + " ms");
             }
+            updateConnectionStatusDot();
         });
     }
 
@@ -1945,23 +2101,48 @@ public final class MainActivity extends Activity implements TelemetryClient.List
         return value * getResources().getDisplayMetrics().density;
     }
 
-    private final class ThresholdControl {
-        private final SeekBar seekBar;
-        private final TextView label;
-        private final String title;
+    private int themeColor(int attribute) {
+        return MaterialColors.getColor(this, attribute, Color.GRAY);
+    }
 
-        private ThresholdControl(SeekBar seekBar, TextView label, String title) {
-            this.seekBar = seekBar;
-            this.label = label;
-            this.title = title;
+    private int surfaceColor() {
+        return themeColor(com.google.android.material.R.attr.colorSurface);
+    }
+
+    private int onSurfaceColor() {
+        return themeColor(com.google.android.material.R.attr.colorOnSurface);
+    }
+
+    private int onSurfaceVariantColor() {
+        return themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant);
+    }
+
+    private int primaryColor() {
+        return themeColor(com.google.android.material.R.attr.colorPrimary);
+    }
+
+    private GradientDrawable materialSurfaceDrawable(int fill) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(fill);
+        drawable.setCornerRadius(dp(SURFACE_CORNER_RADIUS_DP));
+        return drawable;
+    }
+
+    private final class ThresholdControl {
+        private final Slider slider;
+        private final TextView valueView;
+
+        private ThresholdControl(Slider slider, TextView valueView) {
+            this.slider = slider;
+            this.valueView = valueView;
         }
 
         private int getRpm() {
-            return 1000 + seekBar.getProgress() * 100;
+            return Math.round(slider.getValue());
         }
 
         private void refresh() {
-            label.setText(title + "：" + getRpm() + " RPM");
+            valueView.setText(formatRpm(getRpm()));
         }
     }
 }

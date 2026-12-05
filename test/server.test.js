@@ -147,17 +147,34 @@ test("websocket endpoint completes the upgrade and sends telemetry", async (t) =
     once(app.udpSocket, "listening")
   ]);
   const port = app.server.address().port;
+  const udpPort = app.udpSocket.address().port;
   const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
   t.after(() => socket.close());
   await once(socket, "open");
+  const initialTelemetry = new Promise((resolve) => {
+    const onMessage = (event) => {
+      const message = JSON.parse(String(event.data));
+      if (message.type !== "telemetry") return;
+      socket.removeEventListener("message", onMessage);
+      resolve(message.frame);
+    };
+    socket.addEventListener("message", onMessage);
+  });
   socket.send(JSON.stringify({ type: "hello" }));
+  const sender = dgram.createSocket("udp4");
+  t.after(() => sender.close());
+  sender.send(Buffer.from(JSON.stringify({
+    speedKph: 120,
+    rpm: 6200,
+    maxRpm: 8000,
+    gear: 4,
+    throttle: 0.8,
+    brake: 0,
+    stageTimeMs: 4250,
+    stageProgress: 0.12
+  })), udpPort, "127.0.0.1");
 
-  let telemetry;
-  while (!telemetry) {
-    const [event] = await once(socket, "message");
-    const message = JSON.parse(String(event.data));
-    if (message.type === "telemetry") telemetry = message.frame;
-  }
+  const telemetry = await initialTelemetry;
 
   assert.equal(typeof telemetry.speedKph, "number");
   assert.equal(typeof telemetry.gear, "string");
@@ -171,6 +188,19 @@ test("websocket endpoint completes the upgrade and sends telemetry", async (t) =
     const message = JSON.parse(String(event.data));
     if (message.type === "telemetry") frames += 1;
   });
+  for (let index = 0; index < 34; index += 1) {
+    sender.send(Buffer.from(JSON.stringify({
+      speedKph: 120 + index,
+      rpm: 6200 + index * 20,
+      maxRpm: 8000,
+      gear: 4,
+      throttle: 0.8,
+      brake: 0,
+      stageTimeMs: 4250 + index * 30,
+      stageProgress: 0.12
+    })), udpPort, "127.0.0.1");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  }
   await new Promise((resolve) => setTimeout(resolve, 1100));
   assert.ok(frames >= 25 && frames <= 40, `expected near-30 Hz stream, received ${frames} frames`);
 });

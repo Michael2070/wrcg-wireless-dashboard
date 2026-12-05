@@ -1,0 +1,215 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Michael2070/wrcg-wireless-dashboard/theme-schema-v1.json",
+  "title": "PACENOTE WRCG Theme 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "name",
+    "description",
+    "background",
+    "palette",
+    "layers"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)+$"
+    },
+    "name": { "type": "string", "minLength": 1, "maxLength": 40 },
+    "description": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "author": { "type": "string", "maxLength": 80 },
+    "background": { "$ref": "#/$defs/color" },
+    "palette": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/color" }
+    },
+    "layers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 128,
+      "items": { "$ref": "#/$defs/layer" }
+    }
+  },
+  "$defs": {
+    "color": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$"
+    },
+    "normalized": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "positive": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1
+    },
+    "colorToken": {
+      "type": "string",
+      "minLength": 1
+    },
+    "font": {
+      "enum": ["condensed-bold", "sans"]
+    },
+    "activation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "index"],
+          "properties": {
+            "type": { "const": "threshold" },
+            "index": { "enum": [0, 1, 2] }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": {
+            "type": { "const": "redline-flash" }
+          }
+        }
+      ]
+    },
+    "rect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "x", "y", "width", "height"],
+      "properties": {
+        "type": { "const": "rect" },
+        "x": { "$ref": "#/$defs/normalized" },
+        "y": { "$ref": "#/$defs/normalized" },
+        "width": { "$ref": "#/$defs/positive" },
+        "height": { "$ref": "#/$defs/positive" },
+        "activation": { "$ref": "#/$defs/activation" },
+        "fill": { "$ref": "#/$defs/colorToken" },
+        "fillInactive": { "$ref": "#/$defs/colorToken" },
+        "fillActive": { "$ref": "#/$defs/colorToken" },
+        "fillRedline": { "$ref": "#/$defs/colorToken" },
+        "fillRedlineAlt": { "$ref": "#/$defs/colorToken" },
+        "redlineFlashGated": { "type": "boolean" }
+      }
+    },
+    "text": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "binding",
+        "format",
+        "x",
+        "y",
+        "vertical",
+        "size",
+        "align",
+        "color",
+        "font"
+      ],
+      "properties": {
+        "type": { "const": "text" },
+        "binding": { "enum": ["rpm", "speed", "gear", "stageTime"] },
+        "format": { "enum": ["integer", "speed3", "rpm4", "stageTime", "gear"] },
+        "prefix": { "type": "string" },
+        "suffix": { "type": "string" },
+        "x": { "$ref": "#/$defs/normalized" },
+        "y": { "$ref": "#/$defs/normalized" },
+        "size": { "$ref": "#/$defs/positive" },
+        "align": { "enum": ["left", "center", "right"] },
+        "vertical": { "enum": ["baseline", "center", "fit-height"] },
+        "color": { "$ref": "#/$defs/colorToken" },
+        "redlineColor": { "$ref": "#/$defs/colorToken" },
+        "font": { "$ref": "#/$defs/font" },
+        "letterSpacing": { "type": "number", "minimum": -0.2, "maximum": 0.5 },
+        "shadow": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["color", "radius", "dy"],
+          "properties": {
+            "color": { "$ref": "#/$defs/colorToken" },
+            "radius": { "type": "number", "minimum": 0, "maximum": 0.2 },
+            "dy": { "type": "number", "minimum": -0.2, "maximum": 0.2 }
+          }
+        }
+      }
+    },
+    "readout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "binding",
+        "format",
+        "x",
+        "top",
+        "bottom",
+        "valueSize",
+        "labelSize",
+        "gap",
+        "valueColor",
+        "labelColor",
+        "label",
+        "font"
+      ],
+      "properties": {
+        "type": { "const": "readout" },
+        "binding": { "enum": ["rpm", "speed", "stageTime"] },
+        "format": { "enum": ["integer", "speed3", "rpm4", "stageTime"] },
+        "x": { "$ref": "#/$defs/normalized" },
+        "top": { "$ref": "#/$defs/normalized" },
+        "bottom": { "$ref": "#/$defs/normalized" },
+        "valueSize": { "$ref": "#/$defs/positive" },
+        "labelSize": { "$ref": "#/$defs/positive" },
+        "gap": { "$ref": "#/$defs/normalized" },
+        "valueColor": { "$ref": "#/$defs/colorToken" },
+        "labelColor": { "$ref": "#/$defs/colorToken" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "font": { "$ref": "#/$defs/font" }
+      }
+    },
+    "status": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "fontSize",
+        "minFontSizePx",
+        "dotX",
+        "dotY",
+        "dotRadius",
+        "labelColor",
+        "liveColor",
+        "connectingColor",
+        "offlineColor",
+        "font"
+      ],
+      "properties": {
+        "type": { "const": "status" },
+        "fontSize": { "$ref": "#/$defs/positive" },
+        "minFontSizePx": { "type": "number", "minimum": 1, "maximum": 100 },
+        "dotX": { "$ref": "#/$defs/normalized" },
+        "dotY": { "$ref": "#/$defs/normalized" },
+        "dotRadius": { "$ref": "#/$defs/positive" },
+        "labelColor": { "$ref": "#/$defs/colorToken" },
+        "liveColor": { "$ref": "#/$defs/colorToken" },
+        "connectingColor": { "$ref": "#/$defs/colorToken" },
+        "offlineColor": { "$ref": "#/$defs/colorToken" },
+        "font": { "$ref": "#/$defs/font" }
+      }
+    },
+    "layer": {
+      "oneOf": [
+        { "$ref": "#/$defs/rect" },
+        { "$ref": "#/$defs/text" },
+        { "$ref": "#/$defs/readout" },
+        { "$ref": "#/$defs/status" }
+      ]
+    }
+  }
+}

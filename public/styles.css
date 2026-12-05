@@ -324,14 +324,6 @@ button:focus-visible {
   box-shadow: 0 0 8px rgba(57, 227, 156, 0.75);
 }
 
-.connection-badge.is-demo {
-  color: #ffd982;
-}
-
-.connection-badge.is-demo .connection-dot {
-  background: var(--yellow);
-}
-
 .connection-badge.is-connecting .connection-dot {
   background: var(--red);
   animation: blink 700ms steps(2, end) infinite;

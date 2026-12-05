@@ -1,6 +1,6 @@
 {
   "name": "wrcg-wireless-dashboard",
-  "version": "1.1.0-beta",
+  "version": "1.1.4",
   "private": true,
   "description": "WRCG wireless dashboard with QR pairing, multi-theme Android instrument and local telemetry relay.",
   "main": "src/server.js",

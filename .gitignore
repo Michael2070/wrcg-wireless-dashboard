@@ -1,6 +1,8 @@
 node_modules/
 dist/
 .captures/
+developer-signing/
+.signing-tools/
 .wrcg-data/
 .wrcg-data-*/
 *.log

@@ -7,7 +7,6 @@ const os = require("node:os");
 const path = require("node:path");
 const QRCode = require("qrcode");
 const { spawn } = require("node:child_process");
-const { DemoTelemetry } = require("./demo");
 const { startDiscoveryAnnouncer } = require("./discovery");
 const { PacketCapture } = require("./capture");
 const { normalizeTelemetry, parseDatagram } = require("./protocol");
@@ -218,7 +217,6 @@ function serveStatic(request, response, pathname, options) {
 
 function createDashboardServer(options = parseArgs()) {
   const startedAt = Date.now();
-  const demo = new DemoTelemetry(startedAt);
   const capture = new PacketCapture({
     directory: options.captureDirectory || path.resolve(__dirname, "..", ".captures")
   });
@@ -227,10 +225,14 @@ function createDashboardServer(options = parseArgs()) {
   });
 
   const state = {
-    mode: "demo",
-    source: "demo",
+    mode: "waiting",
+    source: "waiting",
     sequence: 0,
-    frame: demo.next(startedAt),
+    frame: normalizeTelemetry({}, {
+      source: "waiting",
+      receivedAt: startedAt,
+      sequence: 0
+    }),
     clients: 0,
     lastBroadcastAt: 0,
     lastUdpAt: 0,
@@ -275,7 +277,7 @@ function createDashboardServer(options = parseArgs()) {
     const clients = authenticatedClients();
     return {
       server: "online",
-      version: "1.1.0-beta",
+      version: "1.1.4",
       mode: state.mode,
       source: state.source,
       uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
@@ -363,15 +365,6 @@ function createDashboardServer(options = parseArgs()) {
     };
   }
 
-  function setDemoMode() {
-    state.mode = "demo";
-    state.source = "demo";
-    demo.startedAt = Date.now() - (state.frame.stageTimeMs || 0);
-    state.frame = demo.next();
-    broadcastFrame(true);
-    broadcastStatus();
-  }
-
   function handleClientMessage(client, rawMessage, isBinary) {
     if (isBinary) {
       client.sendJson({ type: "error", message: "Unexpected binary message" });
@@ -420,12 +413,6 @@ function createDashboardServer(options = parseArgs()) {
 
     if (message.type === "hello") {
       sendAuthenticatedInitial(client);
-      return;
-    }
-
-    if (message.type === "set-mode" && message.mode === "demo") {
-      if (!client.localTrusted) return;
-      setDemoMode();
       return;
     }
 
@@ -542,13 +529,6 @@ function createDashboardServer(options = parseArgs()) {
         if (!security) throw new Error("Security is disabled");
         const body = await readJsonBody(request);
         sendJson(response, 200, { ok: security.removeDevice(String(body.id || "")) });
-        return;
-      }
-
-      if (request.method === "POST" && url.pathname === "/api/demo") {
-        if (!requireLocalRequest(request, response)) return;
-        setDemoMode();
-        sendJson(response, 200, buildStatus());
         return;
       }
 
@@ -672,13 +652,6 @@ function createDashboardServer(options = parseArgs()) {
     return state.motorMotion;
   }
 
-  const demoInterval = setInterval(() => {
-    if (state.mode !== "demo") return;
-    state.frame = demo.next();
-    state.sequence += 1;
-    broadcastFrame();
-  }, 8);
-
   const statsInterval = setInterval(() => {
     state.packetRate = state.packetCount - state.packetCountAtLastSecond;
     state.packetCountAtLastSecond = state.packetCount;
@@ -720,7 +693,6 @@ function createDashboardServer(options = parseArgs()) {
   });
 
   function close() {
-    clearInterval(demoInterval);
     clearInterval(statsInterval);
     discovery?.close();
     discovery = null;
@@ -733,6 +705,7 @@ function createDashboardServer(options = parseArgs()) {
     return new Promise((resolve) => {
       if (!server.listening) return resolve();
       server.close(resolve);
+      if (typeof server.closeAllConnections === "function") server.closeAllConnections();
     });
   }
 

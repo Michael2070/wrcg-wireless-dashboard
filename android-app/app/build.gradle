@@ -2,6 +2,30 @@ plugins {
     id "com.android.application"
 }
 
+def signingFile = rootProject.file("../developer-signing/凭据-请勿提交.txt")
+def signingValues = [:]
+if (signingFile.isFile()) {
+    signingFile.getText("UTF-8").readLines().each { line ->
+        int separator = line.indexOf("：")
+        if (separator < 0) separator = line.indexOf(":")
+        if (separator > 0) {
+            signingValues[line.substring(0, separator).trim()] = line.substring(separator + 1).trim()
+        }
+    }
+}
+def releaseSigningReady = [
+    "密钥库",
+    "别名",
+    "密钥库口令",
+    "私钥口令"
+].every { signingValues.containsKey(it) && signingValues[it] }
+def signingRoot = rootProject.file("../developer-signing")
+def releaseKeystore = releaseSigningReady
+    ? (new File(signingValues["密钥库"]).isAbsolute()
+        ? new File(signingValues["密钥库"])
+        : new File(signingRoot, signingValues["密钥库"]))
+    : null
+
 android {
     namespace "com.pacenote.wrcgdash"
     compileSdk 36
@@ -11,8 +35,21 @@ android {
         applicationId "com.pacenote.wrcgdash"
         minSdk 26
         targetSdk 36
-        versionCode 110
-        versionName "1.1.0-beta"
+        versionCode 114
+        versionName "1.1.4"
+    }
+
+    signingConfigs {
+        if (releaseSigningReady) {
+            release {
+                storeFile releaseKeystore
+                storePassword signingValues["密钥库口令"]
+                keyAlias signingValues["别名"]
+                keyPassword signingValues["私钥口令"]
+                enableV1Signing false
+                enableV2Signing true
+            }
+        }
     }
 
     buildTypes {
@@ -23,6 +60,7 @@ android {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            if (releaseSigningReady) signingConfig signingConfigs.release
         }
     }
 
@@ -34,5 +72,6 @@ android {
 
 dependencies {
     implementation "androidx.core:core:1.13.1"
+    implementation "com.google.android.material:material:1.12.0"
     implementation "com.journeyapps:zxing-android-embedded:4.3.0"
 }

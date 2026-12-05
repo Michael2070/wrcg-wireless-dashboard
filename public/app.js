@@ -13,7 +13,6 @@ const elements = {
   diagnosticsButton: document.getElementById("diagnosticsButton"),
   diagnosticsPanel: document.getElementById("diagnosticsPanel"),
   closeDiagnostics: document.getElementById("closeDiagnostics"),
-  demoButton: document.getElementById("demoButton"),
   fullscreenButton: document.getElementById("fullscreenButton"),
   diagServer: document.getElementById("diagServer"),
   diagMode: document.getElementById("diagMode"),
@@ -34,9 +33,9 @@ const view = {
     rpm: 0,
     maxRpm: 8000,
     gear: "N",
-    source: "demo"
+    source: "waiting"
   },
-  mode: "demo",
+  mode: "waiting",
   socket: null,
   status: null,
   latency: null,
@@ -80,7 +79,7 @@ function connect() {
   socket.addEventListener("open", () => {
     view.reconnectDelay = 500;
     socket.send(JSON.stringify({ type: "hello" }));
-    setConnection(view.mode === "live" ? "live" : "demo", view.mode === "live" ? "实时" : "演示");
+    setConnection(view.mode === "live" ? "live" : "connecting", view.mode === "live" ? "实时" : "等待数据");
     requestWakeLock();
   });
 
@@ -135,17 +134,17 @@ function applyStatus(status) {
   applyMode(status.mode);
   elements.diagServer.textContent = status.server === "online" ? "在线" : "异常";
   elements.diagMode.textContent = `${String(status.source || status.mode).toUpperCase()} · ${status.mode.toUpperCase()}`;
-  elements.diagRate.textContent = status.mode === "demo" ? "30 Hz" : `${status.udp?.packetsPerSecond || 0} Hz`;
+  elements.diagRate.textContent = `${status.udp?.packetsPerSecond || 0} Hz`;
   elements.diagUdp.textContent = status.udp?.lastPacketAt
     ? `${status.udp.packets} 包 · ${status.udp.lastPacketSize || "--"} bytes`
     : `监听 :${status.udp?.port || 20777}`;
 }
 
 function applyMode(mode) {
-  view.mode = mode === "live" ? "live" : mode === "capture" ? "capture" : "demo";
+  view.mode = mode === "live" ? "live" : mode === "capture" ? "capture" : "waiting";
   if (view.mode === "live") setConnection("live", "实时");
   else if (view.mode === "capture") setConnection("connecting", "采集");
-  else setConnection("demo", "演示");
+  else setConnection("connecting", "等待 WRCG 数据");
 }
 
 function setConnection(kind, text) {
@@ -169,7 +168,7 @@ function render() {
   const rpmRatio = clamp(rpm / maxRpm);
   const speed = Math.max(0, Math.round(Number(frame.speedKph) || 0));
   const frameFresh = performance.now() - view.lastFrameAt < 600;
-  const activeTelemetry = view.mode !== "capture" && frameFresh;
+  const activeTelemetry = view.mode === "live" && frameFresh;
   const redline = activeTelemetry && rpmRatio >= 0.88;
 
   setText(elements.rpm, Math.round(rpm).toLocaleString("en-US"), "lastRpmText");
@@ -299,13 +298,6 @@ async function requestWakeLock() {
 elements.diagnosticsButton.addEventListener("click", () => toggleDiagnostics());
 elements.closeDiagnostics.addEventListener("click", () => toggleDiagnostics(false));
 elements.fullscreenButton.addEventListener("click", toggleFullscreen);
-elements.demoButton.addEventListener("click", () => {
-  if (send({ type: "set-mode", mode: "demo" })) {
-    applyMode("demo");
-    showToast("已切换模拟数据");
-  }
-});
-
 setInterval(() => {
   if (view.socket?.readyState === WebSocket.OPEN) {
     const now = Date.now();

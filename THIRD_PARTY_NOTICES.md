@@ -2,8 +2,7 @@
 
 ## Design contributions
 
-The portrait entry flow, predictive-back structure, glass visual style and APEX
-analog gauge were adapted from the fork by **jhon326**:
+The portrait entry flow and predictive-back structure were adapted from the fork by **jhon326**:
 
 https://github.com/jhon326/wrcg-wireless-dashboard-forandroid
 

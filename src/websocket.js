@@ -187,7 +187,10 @@ class WebSocketHub {
 
   close() {
     clearInterval(this.heartbeat);
-    for (const client of this.clients) client.close();
+    for (const client of this.clients) {
+      client.close();
+      if (client.socket && !client.socket.destroyed) client.socket.destroy();
+    }
     this.clients.clear();
   }
 }

@@ -234,14 +234,14 @@ test("unauthenticated WebSocket clients never receive telemetry", async (t) => {
     dataDirectory: directory,
     localAccess: false
   });
-  t.after(async () => {
-    await app.close();
-    fs.rmSync(directory, { recursive: true, force: true });
-  });
   app.server.listen(0, "127.0.0.1");
   await Promise.all([once(app.server, "listening"), once(app.udpSocket, "listening")]);
   const socket = new WebSocket(`ws://127.0.0.1:${app.server.address().port}/ws`);
-  t.after(() => socket.close());
+  t.after(async () => {
+    socket.close();
+    await app.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
   await once(socket, "open");
   socket.send(JSON.stringify({ type: "hello" }));
   const [event] = await once(socket, "message");
@@ -261,21 +261,26 @@ test("the local computer browser retains direct dashboard access", async (t) => 
     dataDirectory: directory,
     localAccess: true
   });
-  t.after(async () => {
-    await app.close();
-    fs.rmSync(directory, { recursive: true, force: true });
-  });
   app.server.listen(0, "127.0.0.1");
   await Promise.all([once(app.server, "listening"), once(app.udpSocket, "listening")]);
   const socket = new WebSocket(`ws://127.0.0.1:${app.server.address().port}/ws`);
-  t.after(() => socket.close());
+  t.after(async () => {
+    socket.close();
+    await app.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
   await once(socket, "open");
+  const telemetryMessage = new Promise((resolve) => {
+    const onMessage = (event) => {
+      const value = JSON.parse(String(event.data));
+      if (value.type !== "telemetry") return;
+      socket.removeEventListener("message", onMessage);
+      resolve(value);
+    };
+    socket.addEventListener("message", onMessage);
+  });
   socket.send(JSON.stringify({ type: "hello" }));
-  let message;
-  while (!message || message.type !== "telemetry") {
-    const [event] = await once(socket, "message");
-    message = JSON.parse(String(event.data));
-  }
+  const message = await telemetryMessage;
   assert.equal(message.type, "telemetry");
   assert.equal(typeof message.frame.speedKph, "number");
 });

@@ -46,6 +46,7 @@ final class TelemetryClient {
     static final int STATE_CONNECTING = 0;
     static final int STATE_CONNECTED = 1;
     static final int STATE_DISCONNECTED = 2;
+    static final int STATE_REJECTED = 3;
 
     private static final String WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     private static final int MAX_FRAME_BYTES = 1024 * 1024;
@@ -161,7 +162,7 @@ final class TelemetryClient {
                     readAuthenticatedPacket(rawInput, authentication.sessionKey);
                 }
             } catch (AuthenticationException error) {
-                if (running) notifyState(STATE_DISCONNECTED, shortMessage(error));
+                if (running) notifyState(STATE_REJECTED, shortMessage(error));
                 running = false;
                 break;
             } catch (Exception error) {

@@ -3,7 +3,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { normalizeGear, normalizeTelemetry, parseDatagram } = require("../src/protocol");
-const { DemoTelemetry } = require("../src/demo");
 
 test("gear values are normalized for display", () => {
   assert.equal(normalizeGear(-1), "R");
@@ -149,19 +148,4 @@ test("low WRCG stage times are not converted from milliseconds twice", () => {
     sequence: 1
   });
   assert.equal(normalized.stageTimeMs, 4250);
-});
-
-test("demo telemetry produces a plausible moving frame", () => {
-  const demo = new DemoTelemetry(1_700_000_000_000);
-  const first = demo.next(1_700_000_000_000);
-  const later = demo.next(1_700_000_003_000);
-
-  assert.ok(first.speedKph > 0);
-  assert.ok(first.rpm >= 0 && first.rpm <= first.maxRpm);
-  assert.match(first.gear, /^[1-9RN]$/);
-  assert.ok(later.stageTimeMs > first.stageTimeMs);
-  assert.equal(first.turboEstimated, true);
-  assert.ok(Number.isFinite(first.batteryPercent));
-  assert.equal(later.source, "demo");
-  assert.equal(later.sequence, 2);
 });
